@@ -139,9 +139,13 @@ ensure_autoconf() {
   mkdir -p "$tools_root"
   autoconf_build_root=$(mktemp -d "$temp_root/gecode-autoconf-build.XXXXXX")
   archive="$autoconf_build_root/autoconf-$autoconf_version.tar.gz"
-  curl --fail --silent --show-error --location --retry 3 \
-    --output "$archive" \
-    "https://ftp.gnu.org/gnu/autoconf/autoconf-$autoconf_version.tar.gz"
+  if ! curl --fail --silent --show-error --location --retry 3 \
+      --connect-timeout 15 --max-time 120 --output "$archive" \
+      "https://mirrors.kernel.org/gnu/autoconf/autoconf-$autoconf_version.tar.gz"; then
+    curl --fail --silent --show-error --location --retry 3 \
+      --connect-timeout 15 --max-time 120 --output "$archive" \
+      "https://ftp.gnu.org/gnu/autoconf/autoconf-$autoconf_version.tar.gz"
+  fi
   if command -v shasum >/dev/null 2>&1; then
     printf '%s  %s\n' "$autoconf_sha256" "$archive" | shasum -a 256 -c -
   else
@@ -187,9 +191,13 @@ fi
 
 # Copy the current tracked worktree content, including local tracked changes,
 # without copying build products or allowing generators to touch the source.
+# The copy goes through an archive file: in a pipe, bsdtar may stop reading
+# at the end-of-archive marker before the writer has written its final
+# padding, which fails the writer with a write error.
 git -C "$repo_root" ls-files -z |
-  tar -C "$repo_root" --null -T - -cf - |
-  tar -C "$source_copy" -xf -
+  tar -C "$repo_root" --null -T - -cf "$workspace/source.tar"
+tar -C "$source_copy" -xf "$workspace/source.tar"
+rm -f -- "$workspace/source.tar"
 
 vis_files=(
   ./gecode/int/var-imp/int.vis
@@ -238,7 +246,9 @@ normalize_generated_whitespace() {
       gecode/flatzinc/parser.tab.hpp; do
     normalize_generated_whitespace "$output"
   done
-  flex -ogecode/flatzinc/lexer.yy.cpp ./gecode/flatzinc/lexer.lxx
+  # Without #line directives, the output of upstream Flex 2.6.4 matches that
+  # of distribution builds that patch its line numbering.
+  flex -L -ogecode/flatzinc/lexer.yy.cpp ./gecode/flatzinc/lexer.lxx
   normalize_generated_whitespace gecode/flatzinc/lexer.yy.cpp
 )
 

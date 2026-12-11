@@ -53,9 +53,11 @@
 #   [ENTRY]
 #   Module:
 #     kernel|search|int|set|string|float|cpltset|scheduling|graph|minimodel|
-#     driver|iter|support|example|test|gist|flatzinc|other
+#     driver|instance|iter|support|example|test|gist|flatzinc|other
 #   What:   bug|documentation|performance|new|removed|change
 #   Rank:   minor|major
+#   Experimental: true|false <optional, defaults to false>
+#     True entries appear under Experimental changes within each release.
 #   Bug:    <optional, for number from bugzilla>
 #   Issue:  <optional, for number from github>
 #   Thanks: <optional, who reported etc>
@@ -66,6 +68,852 @@
 #    ... If a more section is included, then it will be displayed as an
 #    optional section in the html page.
 #
+
+[RELEASE]
+Version: 6.6.2
+Date: 2026-12-05
+[DESCRIPTION]
+This release fixes wrong answers in Release builds made with Visual Studio
+2026, which lost solutions on basic integer constraints, and fixes Windows
+ARM64 builds with MSVC. It also fixes missed solutions and wrong solutions in
+set constraints, missed failures and order-dependent pruning in unary and
+cumulative scheduling, and reified regular in the MiniZinc library. The
+FlatZinc parser uses far less memory on models where many constraints share
+a large array parameter, such as table constraints over one tuple set.
+
+[ENTRY]
+Module: support
+What:   bug
+Rank:   major
+Thanks: Kevin Leo
+[DESCRIPTION]
+Fix wrong answers in Release builds made with Visual Studio 2026 (MSVC
+19.52) on x64 and ARM64. Search lost solutions on basic integer constraints
+such as x < y, x == y, and lexicographic order, and could report
+satisfiable models as unsatisfiable. GECODE_ASSUME now expands to assert
+instead of MSVC's __assume, which triggered the miscompilation.
+
+[ENTRY]
+Module: other
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix Windows ARM64 CMake builds under MSVC failing with C1128 (too many
+sections) in gecode/int/extensional-tuple-set.cpp by passing /bigobj to C++
+compiles, as Autoconf builds already did.
+
+[ENTRY]
+Module: other
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix Windows ARM64 builds under MSVC stopping with "Boost.Numeric.Interval:
+Please specify rounding control mechanism" unless /Zc:__cplusplus was
+passed. The bundled Boost.Interval header now also checks _MSVC_LANG when
+it selects C99 rounding control. This also fixes programs that include
+gecode/float.hh.
+
+[ENTRY]
+Module: flatzinc
+What:   performance
+Rank:   major
+[DESCRIPTION]
+Share one syntax tree among all references to an array parameter in the
+FlatZinc parser, instead of expanding the array again for every constraint
+or annotation that names it. All constraint syntax trees are alive until
+posting, so a parameter used by many constraints was held many times over:
+190 table constraints over one 480,000-element tuple array took 2.1 GB to
+parse, and now take 73 MB.
+
+[ENTRY]
+Module: set
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix set element with SOT_UNION (for both variable and constant set arrays),
+which missed solutions when the selector and result are the same variable.
+This also fixes MiniZinc's roots(x, s, s).
+
+[ENTRY]
+Module: set
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix the channel between integer variables and a single set variable, which
+accepted wrong solutions. This also fixes MiniZinc's roots when the largest
+value its image can contain is 0.
+
+[ENTRY]
+Module: int
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix signed overflow in unary propagation (also used for cumulative
+constraints reduced to unary), which missed overload failure when the total
+duration of the tasks exceeds the integer limits.
+
+[ENTRY]
+Module: int
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Make not-first/not-last propagation for unary resources prune all tasks with
+equal start or completion bounds, so propagation no longer depends on the
+order in which the tasks are stored.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Make reified MiniZinc regular over 1..S evaluate to false when a variable
+takes a value outside 1..S, instead of making the problem unsatisfiable.
+
+[ENTRY]
+Module: int
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix signed overflow when posting cumulative with a single task.
+
+[ENTRY]
+Module: kernel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix an uninitialized read in RangeList::copy() when creating or cloning
+integer and set trace views.
+
+[ENTRY]
+Module: set
+What:   performance
+Rank:   minor
+[DESCRIPTION]
+Bound the auxiliary set created by rel(home, x, op, y, r, z) for SRT_LQ,
+SRT_LE, SRT_GQ, and SRT_GR by the upper bounds of x and y instead of the
+whole set universe, so the order propagator no longer walks the universe.
+
+[RELEASE]
+Version: 6.6.1
+Date: 2026-11-29
+[DESCRIPTION]
+This release fixes the FlatZinc blackbox_exec backend, which started a new
+external process for every propagation and never closed the old ones. Long
+runs used up the available file descriptors and stopped with an error.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix blackbox_exec starting a new process for every propagation instead of
+reusing one per search thread. The processes were never closed, so long
+searches failed once they ran out of file descriptors; on macOS this showed
+as "starting blackbox process failed (errno 9)".
+
+[RELEASE]
+Version: 6.6.0
+Date: 2026-11-16
+[DESCRIPTION]
+This release fixes errors in restart-based and portfolio search and in float
+propagation. Restart-based search with incomplete slave searches, such as large
+neighbourhood search, posted no-goods that only hold in the restricted search
+space. It could then miss better solutions and report a solution as optimal
+when it was not. On AArch64, float multiplication could round its lower bound
+upward, so float propagators could remove solutions.
+
+A portfolio of restart-based engines no longer crashes when it is deleted, and
+restart-based and portfolio search now report correctly whether they finished
+or were stopped. Restart-based search with no-goods no longer restarts forever
+on an unsatisfiable model, and FlatZinc no longer prints UNKNOWN when a proof
+follows a restart limit.
+
+Optimization over float objectives now finishes in cases where proving
+optimality used to split variables down to single ulps, both in FlatZinc and
+with FloatMinimizeSpace and FloatMaximizeSpace. Float propagation with MSVC is
+two to four times faster.
+
+Options can report unrecognised commandline arguments with parse_strict(),
+which the examples now use. Existing calls to parse() keep their behaviour;
+strict parsing will become the default in a future major release.
+
+[ENTRY]
+Module: driver
+What:   new
+Rank:   minor
+Issue:  144
+[DESCRIPTION]
+Options support opt-in strict parsing through parse_strict(), which reports
+unrecognised arguments, prints help, and exits with failure. The named methods
+parse_strict() and parse_permissive() select the strictness of parse(). Existing
+parsing calls retain their behaviour. SizeOptions and InstanceOptions accept
+their size or instance as the only remaining argument; with SizeOptions it must
+be a number, and with InstanceOptions it must not start with a hyphen. Examples
+that accept only named options use strict parsing.
+Strict parsing will become the default in a future major release.
+
+[ENTRY]
+Module: example
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix duplicate registration of EFPA's symmetry option, which hid its other
+command-line options.
+
+[ENTRY]
+Module: search
+What:   documentation
+Rank:   minor
+[DESCRIPTION]
+Document that LDS does not report reaching its discrepancy limit as a stop.
+[MORE]
+Finding no solution proves that none exists only if the discrepancy limit
+covers every path of the search tree.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix a crash when deleting a portfolio of restart-based engines.
+[MORE]
+Every asset took ownership of the same cutoff and deleted it. The assets now
+share one cutoff sequence, which the portfolio deletes once.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Honour the stop object of a portfolio built from engine builders.
+[MORE]
+The stop object is checked with the statistics of each asset, so a node or
+failure limit applies to each asset separately.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Do not report DFS and BAB as stopped when the search tree is exhausted at
+the same failure that reaches a limit.
+[MORE]
+Restart-based search with no-goods then restarted without new no-goods, and
+could repeat the same search forever on unsatisfiable models.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Count a failed root as a failure when a search engine is reset.
+[MORE]
+Restart-based search resets its engine at every restart, so failure limits
+did not advance when the slave space failed right away, as it can in large
+neighbourhood search. Restart-based search now also checks its stop object
+before restarting after an incomplete slave search, so a parallel engine
+cannot restart forever.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Do not report restart-based search as stopped when the master fails at a
+restart.
+[MORE]
+Failing the master, for example by posting no-goods, proves that no further
+solution exists. FlatZinc reported an unknown result instead.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Treat the first slave search of restart-based search as incomplete when the
+slave configuration function returns false.
+[MORE]
+The first search always counted as complete, so a restricted first slave
+search that found no solution was reported as a proof that none exists. With
+FlatZinc, a model using gecode_on_restart_uniform_int could be reported as
+unsatisfiable when the first random value admitted no solution.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   major
+[DESCRIPTION]
+Do not post no-goods from an incomplete slave search in the master of
+restart-based search. When the slave configuration function returned
+false, for example in large neighbourhood search, the no-goods recorded in
+the restricted search space were posted in the master. Search could then
+miss better solutions and report a solution as optimal when it was not.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fail the space in relax when a variable cannot take its value from the
+solution. The space stayed unfailed, and an integer variable could be left
+assigned without its propagators being notified. Restart-based search with
+relaxation, such as large neighbourhood search with no-goods, could then
+propagate incorrectly or crash.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+Thanks: Hillel Wayne
+[DESCRIPTION]
+Make the improvement cut for float objectives strict in the objective bound.
+The cut kept the incumbent objective value until the objective was assigned,
+so proving optimality could split other float variables down to single ulps
+and fail to finish. Assigned objectives are accepted exactly as before, also
+with step 0.
+
+[ENTRY]
+Module: minimodel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Make the improvement cuts of FloatMinimizeSpace and FloatMaximizeSpace strict
+in the cost bound, so the incumbent cost is pruned before the cost is
+assigned. A new solution must now improve by at least the step, without the
+rounding of the step subtraction admitting a smaller improvement. With step 0,
+assigned costs are accepted exactly as before.
+
+[ENTRY]
+Module: float
+What:   bug
+Rank:   major
+[DESCRIPTION]
+Round the lower bound of float multiplication downward on AArch64. The
+compiler fused the negation in the downward-rounded product into an fnmul
+instruction, so the lower bound was rounded upward and could exclude the
+exact product. Propagators could remove solutions, and nroot could throw an
+empty-interval exception. For example, parallel search on the cartesian-heart
+example aborted. Addition and division get the same protection.
+
+[ENTRY]
+Module: float
+What:   performance
+Rank:   minor
+[DESCRIPTION]
+Keep the upward rounding mode between float operations also with MSVC on
+x64 and on x86 with SSE, as with all other compilers.  MSVC switched the
+rounding mode for every single operation, because MSVC 2015 and 2017 fused
+the negation in the downward-rounded product and quotient the same way as
+fnmul above.  The opaque negation prevents that, and the float examples run
+two to four times faster with MSVC.  With GCC and clang on x86-64 the opaque
+negation is an empty asm barrier instead of a volatile round trip.
+
+[RELEASE]
+Version: 6.5.0
+Date: 2026-10-31
+[DESCRIPTION]
+This release makes Gecode's test harness available to downstream propagator
+projects. Custom propagators can use the same testing framework as Gecode's
+built-in constraints. The harness can be installed with Gecode and supports
+test tags for different coverage levels and replay of failed iterations.
+
+Search worker control lets applications adjust the number of active workers
+in parallel DFS and BAB engines without rebuilding them. Search can be paused
+and resumed without losing its state.
+
+Open variable lists let models decide a list's length during search. Other
+additions include new arithmetic and distance constraints and support for
+nondeterministic finite automata. MiniZinc models gain access to more native
+constraints and scheduling interfaces with explicit end variables.
+
+Regular constraints use less temporary memory during construction. The release
+also fixes floating-point rounding and arithmetic errors, memory leaks in
+branchers and search engines, integer overflow near the integer limits, stop
+handling in portfolio search, and several FlatZinc issues.
+
+The release also includes experimental A* (AStar) and complete anytime beam
+search (CABS). These engines are disabled by default and require an explicit
+build option. Their APIs may change or be removed in future feature releases.
+
+For workloads that do substantial parallel search, we recommend enabling the
+new mimalloc backend for Gecode's heap and space storage in CMake builds.
+
+[ENTRY]
+Module: kernel
+What:   new
+Rank:   minor
+[DESCRIPTION]
+Add Space::NoGPI and Space::UseGPI to control global propagator information
+during scoped posting. NoGPI keeps new propagators' information local to the
+space, with zero AFC; UseGPI enables global information within such a scope.
+
+[ENTRY]
+Module: kernel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Release branch filter and print callbacks when their branchers are disposed.
+
+[ENTRY]
+Module: kernel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Avoid reading propagator state from branchers when enabling tracing.
+
+[ENTRY]
+Module: kernel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix invalid downcasts of the end markers of propagator and brancher lists.
+
+[ENTRY]
+Module: kernel
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Release the merit functions, and the action and CHB information, of variable
+selections that use a tie-break limit function.
+
+[ENTRY]
+Module: search
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add Search::WorkerControl to adjust the number of active DFS or BAB workers
+without rebuilding the engine. Requesting zero pauses search while retaining
+its state.
+[MORE]
+Worker capacity is fixed when the engine is constructed. Requests take effect
+asynchronously at scheduler boundaries; callers can redistribute a worker
+budget, but a decrease does not immediately stop workers already executing.
+Controls also apply to leaf engines owned by RBS and parallel PBS. A paused
+asset can finish a PBS round without resuming search.
+
+[ENTRY]
+Module: search
+What:   new
+Rank:   major
+Experimental: true
+[DESCRIPTION]
+Add experimental A* (AStar) and complete anytime beam search (CABS), with
+parallel search, worker control, and portfolios with BAB.
+[MORE]
+Both engines take an objective bound and an optional rank from
+Search::Options::guidance. CABS also supports model-defined dominance.
+Enable them with --enable-experimental or GECODE_ENABLE_EXPERIMENTAL=ON;
+they are disabled by default. APIs may change or be removed in future
+feature releases.
+
+The fifteen-puzzle and TSPTW examples demonstrate both engines.
+
+[ENTRY]
+Module: search
+What:   new
+Rank:   minor
+[DESCRIPTION]
+Add PBS::constrain, which constrains the future solutions of a portfolio
+running best-solution engines to be better than a given solution.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix sequential portfolio search ignoring stop objects after a slice has
+ended. In sequential and parallel portfolios, an asset that stops at a local
+limit (the width or node limit of CABS) no longer stops the portfolio; it is
+removed and the portfolio reports that it has stopped once all assets are done.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix parallel portfolio search occasionally reporting that it has stopped
+although no stop object requested it. A worker could act on the internal stop
+of the previous portfolio run; worker control made this more likely.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Free the engine builders and cutoffs passed to portfolio and restart-based
+search when the root space fails.
+
+[ENTRY]
+Module: search
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Free pending choices when limited discrepancy search is reset or deleted.
+
+[ENTRY]
+Module: int
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add OpenIntVarList and OpenBoolVarList for lists whose length is decided
+during propagation and search. Variables are created as needed, and constraints
+and branching follow list growth. This can reduce memory use by avoiding
+variables and constraints for an unused suffix of a fixed-size array.
+[MORE]
+OpenVarList supports storage and cloning for other variable types through a
+factory; constraint and branching overloads remain specific to each type.
+OpenViewList gives propagators and branchers access through views to the same
+source list, including positions constructed after posting.
+Regular-language filtering excludes prefixes whose shortest accepting
+continuation exceeds the maximum list length.
+Branching uses standard variable and value selectors, with either incremental
+list construction or a length decision before assigning values.
+
+Factories and transitions run inside Space::NoGPI scopes by default;
+callbacks can opt into global information with Space::UseGPI.
+The open-route example introduces list construction and branching.
+The common-pattern example demonstrates constrained frequent subsequence
+mining, and fifteen-puzzle compares open lists with fixed arrays.
+
+[ENTRY]
+Module: int
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add DFA::nfa factories for finite automata with nondeterministic transitions,
+allowing regular constraints to use them without determinization.
+[MORE]
+The factories retain nondeterminism without minimization; epsilon transitions
+are not supported. Cloning preserves branching paths through assigned
+prefixes of these automata.
+
+[ENTRY]
+Module: int
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add ordinary and reified gcd, n-ary product, and n-ary product_mod
+constraints, and reified divides. All reification modes are supported.
+[MORE]
+GCD results are nonnegative, with gcd(0,0)=0. Zero divides zero but does not
+divide a nonzero integer. Modular products accept a fixed or variable
+positive modulus and use nonnegative Euclidean residues, including for
+negative products.
+
+Propagation uses bounds and algebraic reasoning, without guaranteeing bounds
+consistency. The propagation-level argument does not select different
+consistency strengths.
+
+[ENTRY]
+Module: int
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add minimum-distance constraints that equate a variable to the smallest
+distance between selected sites. Distances can use a shared matrix or a
+shared callable evaluated on demand.
+[MORE]
+Forward-bound propagation is available as a single propagator or one
+propagator per pair, with optional conflict-matching upper bounds. An
+overload adds inclusive lower bounds on distances between selected-position
+pairs. Propagation is incomplete; it does not guarantee bounds or domain
+consistency.
+
+The propagation algorithms follow:
+M. Z. Lagerkvist, Propagation Algorithms for the Minimum-Distance Constraint
+over Selected Points, ModRef 2026.
+
+[ENTRY]
+Module: int
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add inter_distance to require a fixed or variable minimum separation between
+all pairs of integer variables. Basic propagation checks feasibility and
+bounds the distance; advanced propagation adds quadratic bounds filtering.
+[MORE]
+Advanced filtering runs as a separate, more expensive propagation stage.
+The algorithms are described in:
+C.-G. Quimper, A. Lopez-Ortiz, G. Pesant, A Quadratic Propagator for the
+Inter-Distance Constraint, AAAI 2006, and Constraint Programming Letters 3
+(2008), 21-35.
+M. R. Garey, D. S. Johnson, B. B. Simons, R. E. Tarjan, Scheduling Unit-Time
+Tasks with Arbitrary Release Times and Deadlines, SIAM Journal on Computing
+10(2) (1981), 256-269.
+
+[ENTRY]
+Module: int
+What:   performance
+Rank:   major
+[DESCRIPTION]
+Strengthen advanced cumulative overload checking for fixed-processing tasks
+with bounded knapsack reasoning. This detects conflicts missed by ordinary
+overload checking.
+[MORE]
+The algorithm is described in:
+S. Cloutier, C.-G. Quimper, Augmenting the Cumulative Overload Check
+with Integral Resource Usage Reasoning, CP 2026.
+
+[ENTRY]
+Module: int
+What:   performance
+Rank:   major
+[DESCRIPTION]
+Reduce temporary memory use when constructing regular constraints by keeping
+only states reachable at each sequence position and able to reach acceptance.
+[MORE]
+Construction uses sparse forward frontiers and backward reachability instead
+of allocating a temporary state for every automaton state at every sequence
+position. The persistent graph is unchanged.
+
+[ENTRY]
+Module: int
+What:   performance
+Rank:   minor
+[DESCRIPTION]
+Compact sparse state identifiers before allocating DFA construction arrays,
+so temporary storage is bounded by the specification size. Process repeated
+final-state identifiers only once.
+
+[ENTRY]
+Module: int
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix iterator invalidation during counting-based search cache cleanup.
+
+[ENTRY]
+Module: int
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Avoid signed integer overflow in unary scheduling and bounds-consistent
+distinct near the integer limits.
+
+[ENTRY]
+Module: set
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Release the left-branch value set of LDSB set branchers when they are disposed.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Fix memory and file-descriptor leaks in the FlatZinc parser. Temporary values
+are released after use, variable domains are released when variables are
+aliased or declared in initialized arrays, input files are closed and unmapped
+after parsing, and parser data and internally created spaces are released when
+parsing fails.
+
+[ENTRY]
+Module: flatzinc
+What:   new
+Rank:   major
+[DESCRIPTION]
+Extend the MiniZinc library with native conditionals, count inequalities,
+nondeterministic regular constraints, and optional distinctness and scheduling
+through standard FlatZinc hooks.
+[MORE]
+Documented modelling predicates expose additional arithmetic, distance,
+rectangle, and set constraints through typed FlatZinc bindings. New
+annotations select basic, advanced, or combined propagation algorithms,
+and single-propagator or per-pair minimum-distance propagation.
+
+[ENTRY]
+Module: flatzinc
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add scheduling bindings with explicit start, duration, and end variables for
+unary and cumulative resources, including optional tasks and multiple
+machines. Move cumulative dispatch into the MiniZinc library.
+[MORE]
+The MiniZinc library selects native propagators according to duration,
+resource usage, and capacity bounds. Its cumulative translation preserves
+MiniZinc's zero-duration semantics: empty tasks consume no capacity.
+Variable resource usage and capacity use a native encoding where integer
+limits permit, with a fallback that checks load at task starts. This avoids
+expanding the scheduling horizon into a constraint for every time point.
+
+The explicit-end bindings require callers to constrain start + duration =
+end for each task, or each present task in an optional binding. Existing
+FlatZinc scheduling bindings remain available.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Honor propagation annotations in cumulative and unary scheduling bindings,
+including unary specializations of cumulative constraints.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Allow zero-duration tasks in the single-task cumulative posting path without
+requiring their resource usage to fit the capacity.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Select the matching installed MiniZinc solver configuration in mzn-gecode
+launchers, so the executable and constraint library use the same installation.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Avoid allocating unused search cutoffs when restarts are disabled.
+
+[ENTRY]
+Module: flatzinc
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Free the index of array accesses in annotations after parsing.
+
+[ENTRY]
+Module: float
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Preserve the calling thread's rounding mode in Float::Rounding scopes and
+FloatVal operations, including median queries.
+[MORE]
+Save the mode before rounding initialization and retain Boost's unprotected
+policy for nested operations.
+
+[ENTRY]
+Module: float
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Preserve exact fixed-base power and logarithm solutions with explicitly
+rounded MPFR bounds. Handle base-one powers and remove an invalid shortcut
+for shared variables.
+
+[ENTRY]
+Module: minimodel
+What:   new
+Rank:   minor
+Issue:  145
+[DESCRIPTION]
+Allow Boolean expressions to be initialized from C++ Boolean constants.
+
+[ENTRY]
+Module: instance
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add the instance module for reading benchmark instance files. A short
+declarative spec describes the format of a file and checks its data.
+[MORE]
+A file with several instances is read by selecting one of them. Errors give
+the file, line, and column. The new gecode-instance tool prints the data in a
+file or converts it to MiniZinc data.
+
+[ENTRY]
+Module: driver
+What:   new
+Rank:   minor
+[DESCRIPTION]
+Let InstanceOptions read instance files with a reader spec. The driver
+library now requires the instance library.
+[MORE]
+The option -spec reads files with a spec from a file, and -param sets spec
+parameters.
+
+[ENTRY]
+Module: support
+What:   new
+Rank:   minor
+[DESCRIPTION]
+Add an optional mimalloc backend for shared and static Gecode libraries in
+CMake builds. The system allocator remains the default.
+[MORE]
+Enable GECODE_ENABLE_MIMALLOC to use mimalloc for Gecode heap and space
+storage. Application malloc and new are unaffected. Embedded mimalloc
+symbols use a gecode_ prefix to avoid conflicts with other allocator copies.
+Mimalloc may improve parallel search performance on some workloads.
+
+[ENTRY]
+Module: example
+What:   change
+Rank:   minor
+[DESCRIPTION]
+Read instance files in the SAT, TSP, TSPTW, job shop, sudoku, advanced
+sudoku, and nonogram examples. SAT replaces its own parser, which assumed one
+clause per line.
+[MORE]
+The examples read TSPLIB files, the López-Ibáñez and Blum TSPTW collection,
+OR-Library and JSPLIB job shop files, the scaled sudoku corpus format, and
+the .non files exported by webpbn.com.
+
+[ENTRY]
+Module: test
+What:   new
+Rank:   major
+[DESCRIPTION]
+Install reusable core, integer, set, and float test-harness libraries and
+headers through CMake and Autoconf, so downstream propagator projects can
+register and run Gecode-style tests. Add exact replay of a failed iteration
+with -replay.
+[MORE]
+Harness libraries follow the configured shared and static Gecode library
+variants and support each configured variable family. Test::Int::OpenTest
+extends the integer harness with bounded randomized histories that grow,
+prune, clone, and close open variable lists.
+
+[ENTRY]
+Module: test
+What:   new
+Rank:   major
+[DESCRIPTION]
+Add self-declared check, standard, and sweep tags to the public test harness.
+The check targets run a focused integrity suite; check-standard provides
+broader coverage, and check-sweep selects exhaustive tests.
+
+[ENTRY]
+Module: test
+What:   new
+Rank:   minor
+Issue:  245
+Thanks: Yuri Victorovich
+[DESCRIPTION]
+Report the numbers of passed, failed, and unrun test cases and the elapsed
+time after a test run.
+
+[ENTRY]
+Module: other
+What:   new
+Rank:   minor
+Issue:  244
+Thanks: Yuri Victorovich
+[DESCRIPTION]
+Report enabled and disabled features at the end of CMake configuration.
+
+[ENTRY]
+Module: other
+What:   change
+Rank:   minor
+[DESCRIPTION]
+Require Doxygen 1.18.0 or newer to build the documentation.
+
+[ENTRY]
+Module: other
+What:   bug
+Rank:   minor
+[DESCRIPTION]
+Require a C++17-capable compiler and standard library in Autoconf builds.
+Select a working language mode when needed and preserve supported newer modes.
 
 [RELEASE]
 Version: 6.4.0

@@ -52,11 +52,13 @@ namespace Gecode { namespace Search { namespace Seq {
   private:
     /// The stop object for the slaves
     Stop* so;
+    /// The stop object for the portfolio (possibly nullptr)
+    Stop* po;
     /// Pointer to shared stop information
     SharedStopInfo* ssi;
   public:
-    /// Initialize
-    PortfolioStop(Stop* so);
+    /// Initialize with slave stop \a so and portfolio stop \a po
+    PortfolioStop(Stop* so, Stop* po=nullptr);
     /// Initialize shared stop information
     void share(SharedStopInfo* ssi);
     /// Return true if portfolio engine must be stopped
@@ -85,6 +87,8 @@ namespace Gecode { namespace Search { namespace Seq {
     Statistics statistics(void) const;
     /// Check whether slave has been stopped
     bool stopped(void) const;
+    /// Check whether slave stopped at a local limit
+    bool limited(void) const;
     /// Constrain with better solution \a b
     void constrain(const Space& b);
     /// Perform one run
@@ -111,6 +115,8 @@ namespace Gecode { namespace Search { namespace Seq {
     unsigned int cur;
     /// Whether a slave has been stopped
     bool slave_stop;
+    /// Whether a slave stopped at a local limit
+    bool incomplete;
   public:
     /// Initialize
     PBS(Engine** slaves, Stop** stops, unsigned int n,

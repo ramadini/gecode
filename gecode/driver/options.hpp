@@ -191,6 +191,15 @@ namespace Gecode {
    * Options
    *
    */
+  inline void
+  BaseOptions::parse_strict(int& argc, char* argv[]) {
+    parse(argc,argv,true);
+  }
+  inline void
+  BaseOptions::parse_permissive(int& argc, char* argv[]) {
+    parse(argc,argv,false);
+  }
+
   inline const char*
   BaseOptions::name(void) const {
     return _name;
@@ -325,6 +334,17 @@ namespace Gecode {
   Options::threads(void) const {
     return _threads.value();
   }
+
+#ifdef GECODE_HAS_EXPERIMENTAL
+  inline void
+  Options::guidance(const Search::HeuristicGuidance* g) {
+    _guidance = g;
+  }
+  inline const Search::HeuristicGuidance*
+  Options::guidance(void) const {
+    return _guidance;
+  }
+#endif
 
   inline void
   Options::c_d(unsigned int d) {
@@ -612,6 +632,15 @@ namespace Gecode {
    *
    */
   inline void
+  SizeOptions::parse_strict(int& argc, char* argv[]) {
+    parse(argc,argv,true);
+  }
+  inline void
+  SizeOptions::parse_permissive(int& argc, char* argv[]) {
+    parse(argc,argv,false);
+  }
+
+  inline void
   SizeOptions::size(unsigned int s) {
     _size = s;
   }
@@ -624,11 +653,34 @@ namespace Gecode {
    * Options with additional string argument
    *
    */
+  inline void
+  InstanceOptions::parse_strict(int& argc, char* argv[]) {
+    parse(argc,argv,true);
+  }
+  inline void
+  InstanceOptions::parse_permissive(int& argc, char* argv[]) {
+    parse(argc,argv,false);
+  }
+
   inline const char*
   InstanceOptions::instance(void) const {
     return _inst;
   }
 
+  inline const char*
+  InstanceOptions::spec(void) const {
+    return _spec;
+  }
+
+  inline const char*
+  InstanceOptions::spec_file(void) const {
+    return _spec_file.value();
+  }
+
+  inline const char*
+  InstanceOptions::param(void) const {
+    return _param.value();
+  }
 }
 
 // STATISTICS: driver-any

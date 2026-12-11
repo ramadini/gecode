@@ -266,21 +266,27 @@ SEARCHSRC0 = \
 	dfs bab lds \
 	seq/rbs seq/dead seq/pbs par/pbs \
 	rbs pbs nogoods exception tracer \
-	cpprofiler/tracer
+	cpprofiler/tracer worker-control
 SEARCHHDR0 = \
 	statistics.hpp stop.hpp options.hpp cutoff.hpp \
-	support.hh worker.hh exception.hpp engine.hpp base.hpp \
+	support.hh heuristic.hh \
+	worker.hh worker-control.hh exception.hpp engine.hpp base.hpp \
 	nogoods.hh nogoods.hpp build.hpp traits.hpp sebs.hpp \
 	seq/path.hh seq/path.hpp seq/dfs.hh seq/dfs.hpp \
-	seq/bab.hh seq/bab.hpp seq/lds.hh seq/lds.hpp \
+	seq/bab.hh seq/bab.hpp seq/astar.hh seq/cabs.hh seq/choice-expansion.hh \
+	seq/lds.hh seq/lds.hpp \
 	seq/rbs.hh seq/rbs.hpp seq/dead.hh \
 	seq/pbs.hh seq/pbs.hpp \
 	par/path.hh par/path.hpp par/engine.hh par/engine.hpp \
 	par/dfs.hh par/dfs.hpp par/bab.hh par/bab.hpp \
-	par/pbs.hh par/pbs.hpp \
-	dfs.hpp bab.hpp lds.hpp rbs.hpp pbs.hpp \
+	par/pbs.hh par/pbs.hpp par/frontier.hh \
+	dfs.hpp bab.hpp astar.hpp cabs.hpp lds.hpp rbs.hpp pbs.hpp \
 	relax.hh tracer.hpp trace-recorder.hpp \
 	cpprofiler/message.hpp cpprofiler/connector.hpp
+
+ifeq "@enable_experimental@" "yes"
+SEARCHSRC0 += astar cabs par/frontier
+endif
 
 SEARCHSRC	= $(SEARCHSRC0:%=gecode/search/%.cpp)
 SEARCHHDR	= gecode/search.hh $(SEARCHHDR0:%=gecode/search/%)
@@ -323,7 +329,9 @@ INTSRC0 = \
 	int-set.cpp var-imp/int.cpp var-imp/bool.cpp var/int.cpp \
 	var/bool.cpp array.cpp bool.cpp bool/eqv.cpp \
 	extensional/dfa.cpp extensional/tuple-set.cpp \
-	extensional-regular.cpp extensional-tuple-set.cpp \
+	extensional-regular.cpp \
+	extensional-tuple-set.cpp \
+	open-var-list.cpp \
 	dom.cpp rel.cpp precede.cpp element.cpp count.cpp \
 	arithmetic.cpp exec.cpp \
 	exec/when.cpp element/pair.cpp \
@@ -337,8 +345,8 @@ INTSRC0 = \
 	bin-packing/conflict-graph.cpp \
 	order.cpp order/propagate.cpp \
 	unary.cpp cumulative.cpp cumulatives.cpp \
-	circuit.cpp no-overlap.cpp nvalues.cpp \
-	member.cpp branch/action.cpp branch/chb.cpp \
+	circuit.cpp no-overlap.cpp inter-distance.cpp nvalues.cpp \
+	member.cpp min-distance.cpp branch/action.cpp branch/chb.cpp \
 	arithmetic/mult.cpp  \
 	branch/view-sel.cpp branch/val-sel-commit.cpp \
 	branch/view-values.cpp \
@@ -348,11 +356,16 @@ INTSRC0 = \
 	exception.cpp
 
 INTHDR0 = \
+	open-var-list.hpp open-propagator.hpp \
+	distinct/open.hpp rel/open.hpp sequence/open.hpp \
+	arithmetic/open.hpp precede/open.hpp extensional/open.hpp branch/open.hpp \
+	growable-int-set.hh growable-int-set.hpp \
 	limits.hpp support-values.hh support-values.hpp \
 	idx-view.hh idx-view.hpp div.hh div.hpp \
 	exec.hh exec/when.hpp \
 	arithmetic/abs.hpp arithmetic/max.hpp arithmetic/argmax.hpp \
-	arithmetic/mult.hpp arithmetic/divmod.hpp \
+	arithmetic/mult.hpp arithmetic/gcd.hpp arithmetic/divides.hpp \
+	arithmetic/product.hpp arithmetic/product-mod.hpp arithmetic/divmod.hpp \
 	arithmetic/pow-ops.hpp arithmetic/pow.hpp arithmetic/nroot.hpp \
 	bool/or.hpp bool/eq.hpp bool/lq.hpp bool/eqv.hpp bool/base.hpp \
 	bool/clause.hpp bool/ite.hpp \
@@ -397,7 +410,8 @@ INTHDR0 = \
 	view/offset.hpp view/rel-test.hpp view/scale.hpp view/iter.hpp \
 	arithmetic.hh array.hpp array-traits.hpp bool.hh branch.hh \
 	distinct.hh dom.hh \
-	element.hh exception.hpp  gcc.hh linear.hh \
+	element.hh min-distance.hh min-distance.hpp min-distance/prop.hpp \
+	exception.hpp  gcc.hh linear.hh \
 	reify.hpp propagator.hpp extensional.hh rel.hh \
 	sorted.hh var-imp.hpp view.hpp ipl.hpp irt.hpp \
 	channel.hh channel.hpp channel/dom.hpp channel/val.hpp \
@@ -417,6 +431,7 @@ INTHDR0 = \
 	unary/man-prop.hpp unary/opt-prop.hpp unary/post.hpp \
 	cumulative.hh cumulative/man-prop.hpp cumulative/opt-prop.hpp \
 	cumulative/task-view.hpp cumulative/overload.hpp \
+	cumulative/knapsack-overload.hpp \
 	cumulative/time-tabling.hpp cumulative/task.hpp \
 	cumulative/edge-finding.hpp cumulative/post.hpp \
 	cumulative/tree.hpp cumulative/limits.hpp \
@@ -425,7 +440,7 @@ INTHDR0 = \
 	circuit.hh circuit/base.hpp circuit/val.hpp circuit/dom.hpp \
 	no-overlap.hh no-overlap/dim.hpp no-overlap/box.hpp \
 	no-overlap/base.hpp no-overlap/man.hpp no-overlap/opt.hpp \
-	nvalues.hh nvalues/range-event.hpp \
+	inter-distance.hh nvalues.hh nvalues/range-event.hpp \
 	nvalues/sym-bit-matrix.hpp nvalues/graph.hpp \
 	nvalues/bool-base.hpp nvalues/bool-eq.hpp \
 	nvalues/bool-lq.hpp nvalues/bool-gq.hpp \
@@ -758,6 +773,57 @@ endif
 MMBUILDDIRS	= minimodel
 
 #
+# INSTANCE COMPONENTS
+#
+
+INSTANCESRC0 = data.cpp eval.cpp reader.cpp resolve.cpp spec.cpp
+INSTANCEPRIVATEHDR0 = eval.hpp impl.hpp
+
+INSTANCESRC 	= $(INSTANCESRC0:%=gecode/instance/%)
+INSTANCEHDR 	= gecode/instance.hh
+INSTANCEPRIVATEHDR = $(INSTANCEPRIVATEHDR0:%=gecode/instance/%)
+INSTANCEALLHDR	= $(INSTANCEHDR) $(INSTANCEPRIVATEHDR)
+INSTANCEOBJ	= $(INSTANCESRC:%.cpp=%$(OBJSUFFIX))
+INSTANCESBJ	= $(INSTANCESRC:%.cpp=%$(SBJSUFFIX))
+
+INSTANCEEXESRC0 = gecode-instance.cpp
+INSTANCEEXESRC  = $(INSTANCEEXESRC0:%=tools/instance/%)
+INSTANCEEXEOBJ  = $(INSTANCEEXESRC:%.cpp=%$(OBJSUFFIX))
+
+INSTANCEALLSRC	= $(INSTANCESRC) $(INSTANCEEXESRC)
+
+ifeq "@enable_instance@" "yes"
+export INSTANCEDLL	= $(LIBPREFIX)@INSTANCE@$(DLLSUFFIX)
+export INSTANCESTATICLIB	= $(LIBPREFIX)@INSTANCE@$(STATICLIBSUFFIX)
+export INSTANCELIB	= $(LIBPREFIX)@INSTANCE@$(LIBSUFFIX)
+export LINKINSTANCE    	= $(LINKPREFIX)@INSTANCE@$(LINKSUFFIX)
+INSTANCEEXE	= tools/instance/gecode-instance$(EXESUFFIX)
+ifeq "@need_soname@" "yes"
+export INSTANCESONAME   = \
+	@WLSONAME@$(LIBPREFIX)@INSTANCE@$(SOSUFFIX)
+else
+export INSTANCESONAME   =
+endif
+ifeq "@enable_resource@" "yes"
+export INSTANCERC	= $(LIBPREFIX)@INSTANCE@$(RCSUFFIX)
+export INSTANCERES	= $(LIBPREFIX)@INSTANCE@$(RESSUFFIX)
+else
+export INSTANCERES	=
+export INSTANCERC	=
+endif
+else
+export INSTANCEDLL	=
+export INSTANCESTATICLIB	=
+export INSTANCELIB	=
+export LINKINSTANCE    	=
+export INSTANCERES	=
+export INSTANCERC	=
+INSTANCEEXE	=
+endif
+INSTANCEBUILDDIRS	= instance
+INSTANCEEXEBUILDDIRS	= tools/instance
+
+#
 # DRIVER COMPONENTS
 #
 
@@ -884,14 +950,16 @@ endif
 # FLATZINC
 #
 
-FLATZINCSRC0 = flatzinc.cpp registry.cpp branch.cpp blackbox-backend.cpp \
+FLATZINCSRC0 = flatzinc.cpp registry.cpp registry-set.cpp registry-float.cpp \
+  registry-scheduling.cpp branch.cpp blackbox-backend.cpp \
   blackbox-process-none.cpp blackbox-process-posix.cpp \
   blackbox-process-windows.cpp blackbox-propagator.cpp
 FLATZINC_GENSRC0 = parser.tab.cpp lexer.yy.cpp
 FLATZINCHDR0 = ast.hh conexpr.hh option.hh parser.hh \
 	plugin.hh registry.hh symboltable.hh varspec.hh \
 	branch.hh branch.hpp lastval.hh complete.hh
-FLATZINCPRIVATEHDR0 = blackbox.hh blackbox-backend.hh blackbox-process.hh
+FLATZINCPRIVATEHDR0 = registry-internal.hh blackbox.hh \
+  blackbox-backend.hh blackbox-process.hh
 
 FLATZINCSRC = $(FLATZINCSRC0:%=gecode/flatzinc/%)
 FLATZINC_GENSRC = $(FLATZINC_GENSRC0:%=gecode/flatzinc/%)
@@ -974,6 +1042,7 @@ INTEXAMPLEHDR0 =						\
 INTEXAMPLESRC0 =						\
 	alpha bacp bibd donald efpa eq20 golomb-ruler		\
 	graph-color grocery ind-set magic-sequence magic-square	\
+	magic-square-partial						\
 	money ortho-latin partition photo queens sudoku sudoku-advanced kakuro  \
 	nonogram pentominoes crowded-chess black-hole		\
 	minesweeper domino steel-mill sports-league		\
@@ -981,10 +1050,12 @@ INTEXAMPLESRC0 =						\
 	word-square crossword open-shop car-sequencing sat      \
 	bin-packing knights tsp perfect-square schurs-lemma     \
 	dominating-queens colored-matrix multi-bin-packing	\
-	qcp job-shop
+	qcp job-shop open-route common-pattern fifteen-puzzle	\
+	tsptw
 
 
-INTEXAMPLEHDR  = $(INTEXAMPLEHDR0:%=examples/%.hpp)
+INTEXAMPLEHDR  = $(INTEXAMPLEHDR0:%=examples/%.hpp) \
+	examples/common-pattern.hh
 INTEXAMPLESRC  = $(INTEXAMPLESRC0:%=examples/%.cpp)
 ifeq "@enable_examples@" "yes"
 INSTALLEXAMPLEHDR = $(INTEXAMPLEHDR)
@@ -1121,19 +1192,19 @@ THIRDHDR = \
 
 ALLSRC = \
 	$(SUPPORTSRC) $(KERNELSRC) $(SEARCHSRC) \
-        $(INTSRC) $(FLOATSRC) $(STRINGSRC) $(SETSRC) $(MMSRC) $(DRIVERSRC) \
+        $(INTSRC) $(FLOATSRC) $(STRINGSRC) $(SETSRC) $(MMSRC) $(INSTANCEALLSRC) $(DRIVERSRC) \
 	$(INTEXAMPLESRC) $(SETEXAMPLESRC) $(STRINGEXAMPLESRC) $(FLOATEXAMPLESRC)  $(MPFRFLOATEXAMPLESRC) \
 	$(GISTSRC) $(FLATZINCALLSRC)
 ALLGECODEHDR = \
 	$(SUPPORTHDR) $(KERNELHDR) $(SEARCHHDR) \
-        $(INTHDR) $(FLOATHDR) $(STRINGHDR) $(SETHDR) $(MMHDR) \
+        $(INTHDR) $(FLOATHDR) $(STRINGHDR) $(SETHDR) $(MMHDR) $(INSTANCEALLHDR) \
 	$(DRIVERHDR) $(ITERHDR) $(GISTHDR) $(FLATZINCHDR) \
 	$(INTEXAMPLEHDR)
 ALLHDR = \
 	$(ALLGECODEHDR) $(THIRDHDR)
 INSTALLGECODEHDR = \
 	$(SUPPORTHDR) $(KERNELHDR) $(SEARCHHDR) \
-        $(INTHDR) $(FLOATHDR) $(STRINGHDR) $(SETHDR) $(MMHDR) \
+        $(INTHDR) $(FLOATHDR) $(STRINGHDR) $(SETHDR) $(MMHDR) $(INSTANCEHDR) \
 	$(DRIVERHDR) $(ITERHDR) $(GISTHDR) $(FLATZINCHDR) \
 	$(INSTALLEXAMPLEHDR)
 INSTALLHDR = \
@@ -1149,10 +1220,10 @@ ALLSBJ  = $(ALLSBJ0:%.c=%$(SBJSUFFIX))
 ifeq "@BUILDDLL@" "yes"
 DLLTARGETS= \
 	$(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) $(INTDLL) $(FLOATDLL) $(STRINGDLL) $(SETDLL) \
-	$(MMDLL) $(DRIVERDLL) $(GISTDLL) $(FLATZINCDLL)
+	$(MMDLL) $(INSTANCEDLL) $(DRIVERDLL) $(GISTDLL) $(FLATZINCDLL)
 export ALLLIB = \
 	$(SUPPORTLIB) $(KERNELLIB) $(SEARCHLIB) $(INTLIB) $(FLOATLIB) $(STRINGLIB) $(SETLIB) \
-	$(MMLIB) $(DRIVERLIB) $(GISTLIB) $(FLATZINCLIB)
+	$(MMLIB) $(INSTANCELIB) $(DRIVERLIB) $(GISTLIB) $(FLATZINCLIB)
 else
 DLLTARGETS=
 ifeq "@BUILD_MACOS_FRAMEWORK@" "yes"
@@ -1161,7 +1232,7 @@ else
 export ALLLIB = \
 	$(SUPPORTSTATICLIB) $(KERNELSTATICLIB) $(SEARCHSTATICLIB) \
 	$(INTSTATICLIB) $(FLOATSTATICLIB) $(STRINGSTATICLIB) $(SETSTATICLIB) $(MMSTATICLIB) \
-	$(DRIVERSTATICLIB) $(GISTSTATICLIB) $(FLATZINCSTATICLIB)
+	$(INSTANCESTATICLIB) $(DRIVERSTATICLIB) $(GISTSTATICLIB) $(FLATZINCSTATICLIB)
 endif
 endif
 
@@ -1169,17 +1240,18 @@ ifeq "@BUILDSTATIC@" "yes"
 STATICTARGETS = \
 	$(SUPPORTSTATICLIB) $(KERNELSTATICLIB) $(SEARCHSTATICLIB) \
 	$(INTSTATICLIB) $(FLOATSTATICLIB) $(STRINGSTATICLIB) $(SETSTATICLIB) $(MMSTATICLIB) \
-	$(DRIVERSTATICLIB) $(GISTSTATICLIB) $(FLATZINCSTATICLIB)
+	$(INSTANCESTATICLIB) $(DRIVERSTATICLIB) $(GISTSTATICLIB) $(FLATZINCSTATICLIB)
 else
 STATICTARGETS=
 endif
 
-export LIBTARGETS = $(DLLTARGETS) $(STATICTARGETS)
+export LIBTARGETS = $(DLLTARGETS) $(STATICTARGETS) $(TESTPUBLICINSTALLLIBTARGETS)
 
 ifeq "@need_soname@" "yes"
 export LIBLINKTARGETS = \
 	$(DLLTARGETS:%$(DLLSUFFIX)=%$(SOSUFFIX)) \
-	$(DLLTARGETS:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(DLLTARGETS:%$(DLLSUFFIX)=%$(SOLINKSUFFIX)) \
+	$(TESTPUBLICINSTALLLIBLINKTARGETS)
 else
 export LIBLINKTARGETS =
 endif
@@ -1187,14 +1259,14 @@ endif
 PDBS = $(ALLLIB:%$(LIBSUFFIX)=%$(PDBSUFFIX))
 
 ifeq "@INSTALLLIBS@" "yes"
-LIBLIBTARGETS = $(ALLLIB)
-PDBTARGETS = $(PDBS)
+LIBLIBTARGETS = $(ALLLIB) $(TESTPUBLICINSTALLLIBLIBTARGETS)
+PDBTARGETS = $(PDBS) $(TESTPUBLICINSTALLPDBTARGETS)
 else
 LIBLIBTARGETS =
 PDBTARGETS =
 endif
 
-EXETARGETS = $(FLATZINCEXE) $(FLATZINCLAUNCHER) $(FLATZINCDASHEDLAUNCHERS)
+EXETARGETS = $(FLATZINCEXE) $(FLATZINCLAUNCHER) $(FLATZINCDASHEDLAUNCHERS) $(INSTANCEEXE)
 
 #
 # Testing
@@ -1202,10 +1274,10 @@ EXETARGETS = $(FLATZINCEXE) $(FLATZINCLAUNCHER) $(FLATZINCDASHEDLAUNCHERS)
 
 INTTESTSRC00 = \
 	channel arithmetic basic bool count dom distinct element extensional \
-	rel linear gcc sorted unshare exec sequence \
+	rel linear gcc sorted unshare exec sequence open-var-list \
 	mm-arithmetic mm-bool mm-lin mm-count mm-rel \
 	bin-packing order unary cumulative cumulatives circuit \
-	no-overlap precede nvalues member
+	no-overlap precede inter-distance nvalues member min-distance
 INTTESTSRC0 = test/int.cpp $(INTTESTSRC00:%=test/int/%.cpp)
 INTTESTOBJ = $(INTTESTSRC0:%.cpp=%$(OBJSUFFIX))
 
@@ -1250,6 +1322,7 @@ FLATZINCTESTSRC0 = \
   test/flatzinc/bugfix_r7854.cpp \
   test/flatzinc/empty_domain_1.cpp \
   test/flatzinc/empty_domain_2.cpp \
+  test/flatzinc/native-registry.cpp \
   test/flatzinc/int_set_as_type1.cpp \
   test/flatzinc/int_set_as_type2.cpp \
   test/flatzinc/issue166.cpp \
@@ -1319,6 +1392,7 @@ FLATZINCTESTSRC0 = \
   test/flatzinc/queen_ip.cpp \
   test/flatzinc/radiation.cpp \
   test/flatzinc/shared_array_element.cpp \
+  test/flatzinc/shared_value_arrays.cpp \
   test/flatzinc/simple_sat.cpp \
   test/flatzinc/singHoist2.cpp \
   test/flatzinc/sudoku.cpp \
@@ -1357,6 +1431,13 @@ else
 FLATZINCTESTOBJ=
 endif
 
+INSTANCETESTSRC0 = test/instance.cpp
+ifeq "@enable_instance@" "yes"
+INSTANCETESTOBJ = $(INSTANCETESTSRC0:%.cpp=%$(OBJSUFFIX))
+else
+INSTANCETESTOBJ =
+endif
+
 BRANCHTESTSRC0 = \
 	test/branch.cpp test/branch/int.cpp test/branch/bool.cpp \
 	test/branch/set.cpp test/branch/float.cpp \
@@ -1373,27 +1454,184 @@ BLACKBOXEXECSRC = test/flatzinc/blackbox-exec.cpp
 BLACKBOXDLLSRC = test/flatzinc/blackbox-dll.cpp
 BLACKBOXSRC = $(BLACKBOXEXECSRC) $(BLACKBOXDLLSRC)
 
-TESTSRC0 = test/test.cpp test/afc.cpp test/ldsb.cpp test/region.cpp \
+TESTCORESRC = test/test.cpp
+TESTCOREOBJ = $(TESTCORESRC:%.cpp=%$(OBJSUFFIX))
+TESTMAINSRC = test/test-main.cpp
+TESTMAINOBJ = $(TESTMAINSRC:%.cpp=%$(OBJSUFFIX))
+TESTINTSEAMSRC = test/int.cpp
+TESTINTSEAMOBJ = $(TESTINTSEAMSRC:%.cpp=%$(OBJSUFFIX))
+TESTSETSEAMSRC = test/set.cpp
+TESTSETSEAMOBJ = $(TESTSETSEAMSRC:%.cpp=%$(OBJSUFFIX))
+TESTFLOATSEAMSRC = test/float.cpp
+TESTFLOATSEAMOBJ = $(TESTFLOATSEAMSRC:%.cpp=%$(OBJSUFFIX))
+TESTPUBLICRUNNERSMOKESRC = test/public-runner-smoke.cpp
+TESTPUBLICRUNNERSMOKEOBJ = $(TESTPUBLICRUNNERSMOKESRC:%.cpp=%$(OBJSUFFIX))
+TESTPUBLICINTSMOKESRC = test/public-int-smoke.cpp
+TESTPUBLICINTSMOKEOBJ = $(TESTPUBLICINTSMOKESRC:%.cpp=%$(OBJSUFFIX))
+TESTPUBLICSETSMOKESRC = test/public-set-smoke.cpp
+TESTPUBLICSETSMOKEOBJ = $(TESTPUBLICSETSMOKESRC:%.cpp=%$(OBJSUFFIX))
+TESTPUBLICFLOATSMOKESRC = test/public-float-smoke.cpp
+TESTPUBLICFLOATSMOKEOBJ = $(TESTPUBLICFLOATSMOKESRC:%.cpp=%$(OBJSUFFIX))
+TESTAUXOBJ = $(TESTMAINOBJ) $(TESTPUBLICRUNNERSMOKEOBJ) \
+	$(TESTPUBLICINTSMOKEOBJ) $(TESTPUBLICSETSMOKEOBJ) \
+	$(TESTPUBLICFLOATSMOKEOBJ)
+
+TESTSRC0 = $(TESTCORESRC) test/afc.cpp test/ldsb.cpp test/region.cpp \
 	test/groups.cpp
 # FailPoint is CMake-only; keep the Autoconf test executable fault-free.
 
 TESTSRC = \
 	$(TESTSRC0) $(INTTESTSRC0) $(SETTESTSRC0) $(FLOATTESTSRC0) $(STRINGTESTSRC0) \
 	$(BRANCHTESTSRC0) $(SEARCHTESTSRC0) \
-	$(ARRAYTESTSRC0) $(FLATZINCTESTSRC0) $(BLACKBOXSRC)
+	$(ARRAYTESTSRC0) $(FLATZINCTESTSRC0) $(INSTANCETESTSRC0) $(BLACKBOXSRC)
 
 TESTHDR0 = \
 	test.hh test.hpp int.hh int.hpp set.hh set.hpp float.hh float.hpp string.hh string.hpp \
 	branch.hh assign.hh flatzinc.hh
 TESTHDR = $(TESTHDR0:%=test/%)
-TESTOBJ	= $(INTTESTOBJ) $(SETTESTOBJ) $(FLOATTESTOBJ) $(STRINGTESTOBJ) \
+
+TESTPUBLICINSTALLHDR =
+TESTPUBLICINSTALLLIBTARGETS =
+TESTPUBLICINSTALLLIBLINKTARGETS =
+TESTPUBLICINSTALLLIBLIBTARGETS =
+TESTPUBLICINSTALLPDBTARGETS =
+TESTPUBLICLIBTARGETS =
+TESTHARNESSOBJ =
+ifeq "@enable_search@" "yes"
+ifeq "@enable_int_vars@" "yes"
+TESTPUBLICINSTALLHDR += test/test.hh test/test.hpp
+TESTHARNESSOBJ += $(TESTCOREOBJ)
+export TESTCOREDLL = $(LIBPREFIX)test$(DLLSUFFIX)
+export TESTCORELIB = $(LIBPREFIX)test$(LIBSUFFIX)
+export TESTCORESTATICLIB = $(LIBPREFIX)test$(STATICLIBSUFFIX)
+export LINKTESTCORE = $(LINKPREFIX)test$(LINKSUFFIX)
+ifeq "@need_soname@" "yes"
+TESTCORESONAME = @WLSONAME@$(LIBPREFIX)test$(SOSUFFIX)
+endif
+ifeq "@enable_resource@" "yes"
+TESTCORERC = $(LIBPREFIX)test$(RCSUFFIX)
+TESTCORERES = $(LIBPREFIX)test$(RESSUFFIX)
+endif
+ifeq "@BUILDDLL@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTCOREDLL)
+TESTPUBLICINSTALLLIBLINKTARGETS += $(TESTCOREDLL:%$(DLLSUFFIX)=%$(SOLINKSUFFIX)) $(TESTCOREDLL:%$(DLLSUFFIX)=%$(SOSUFFIX))
+TESTPUBLICINSTALLLIBLIBTARGETS += $(TESTCORELIB)
+TESTPUBLICINSTALLPDBTARGETS += $(TESTCORELIB:%$(LIBSUFFIX)=%$(PDBSUFFIX))
+TESTPUBLICLIBTARGETS += $(TESTCORELIB)
+else
+TESTPUBLICLIBTARGETS += $(TESTCORESTATICLIB)
+endif
+ifeq "@BUILDSTATIC@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTCORESTATICLIB)
+endif
+TESTPUBLICINSTALLHDR += test/int.hh test/int.hpp
+TESTHARNESSOBJ += $(TESTINTSEAMOBJ)
+export TESTINTDLL = $(LIBPREFIX)testint$(DLLSUFFIX)
+export TESTINTLIB = $(LIBPREFIX)testint$(LIBSUFFIX)
+export TESTINTSTATICLIB = $(LIBPREFIX)testint$(STATICLIBSUFFIX)
+export LINKTESTINT = $(LINKPREFIX)testint$(LINKSUFFIX)
+ifeq "@need_soname@" "yes"
+TESTINTSONAME = @WLSONAME@$(LIBPREFIX)testint$(SOSUFFIX)
+endif
+ifeq "@enable_resource@" "yes"
+TESTINTRC = $(LIBPREFIX)testint$(RCSUFFIX)
+TESTINTRES = $(LIBPREFIX)testint$(RESSUFFIX)
+endif
+ifeq "@BUILDDLL@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTINTDLL)
+TESTPUBLICINSTALLLIBLINKTARGETS += $(TESTINTDLL:%$(DLLSUFFIX)=%$(SOLINKSUFFIX)) $(TESTINTDLL:%$(DLLSUFFIX)=%$(SOSUFFIX))
+TESTPUBLICINSTALLLIBLIBTARGETS += $(TESTINTLIB)
+TESTPUBLICINSTALLPDBTARGETS += $(TESTINTLIB:%$(LIBSUFFIX)=%$(PDBSUFFIX))
+TESTPUBLICLIBTARGETS += $(TESTINTLIB)
+else
+TESTPUBLICLIBTARGETS += $(TESTINTSTATICLIB)
+endif
+ifeq "@BUILDSTATIC@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTINTSTATICLIB)
+endif
+ifeq "@enable_set_vars@" "yes"
+TESTPUBLICINSTALLHDR += test/set.hh test/set.hpp
+TESTHARNESSOBJ += $(TESTSETSEAMOBJ)
+export TESTSETDLL = $(LIBPREFIX)testset$(DLLSUFFIX)
+export TESTSETLIB = $(LIBPREFIX)testset$(LIBSUFFIX)
+export TESTSETSTATICLIB = $(LIBPREFIX)testset$(STATICLIBSUFFIX)
+export LINKTESTSET = $(LINKPREFIX)testset$(LINKSUFFIX)
+ifeq "@need_soname@" "yes"
+TESTSETSONAME = @WLSONAME@$(LIBPREFIX)testset$(SOSUFFIX)
+endif
+ifeq "@enable_resource@" "yes"
+TESTSETRC = $(LIBPREFIX)testset$(RCSUFFIX)
+TESTSETRES = $(LIBPREFIX)testset$(RESSUFFIX)
+endif
+ifeq "@BUILDDLL@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTSETDLL)
+TESTPUBLICINSTALLLIBLINKTARGETS += $(TESTSETDLL:%$(DLLSUFFIX)=%$(SOLINKSUFFIX)) $(TESTSETDLL:%$(DLLSUFFIX)=%$(SOSUFFIX))
+TESTPUBLICINSTALLLIBLIBTARGETS += $(TESTSETLIB)
+TESTPUBLICINSTALLPDBTARGETS += $(TESTSETLIB:%$(LIBSUFFIX)=%$(PDBSUFFIX))
+TESTPUBLICLIBTARGETS += $(TESTSETLIB)
+else
+TESTPUBLICLIBTARGETS += $(TESTSETSTATICLIB)
+endif
+ifeq "@BUILDSTATIC@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTSETSTATICLIB)
+endif
+endif
+ifeq "@enable_float_vars@" "yes"
+TESTPUBLICINSTALLHDR += test/float.hh test/float.hpp
+TESTHARNESSOBJ += $(TESTFLOATSEAMOBJ)
+export TESTFLOATDLL = $(LIBPREFIX)testfloat$(DLLSUFFIX)
+export TESTFLOATLIB = $(LIBPREFIX)testfloat$(LIBSUFFIX)
+export TESTFLOATSTATICLIB = $(LIBPREFIX)testfloat$(STATICLIBSUFFIX)
+export LINKTESTFLOAT = $(LINKPREFIX)testfloat$(LINKSUFFIX)
+ifeq "@need_soname@" "yes"
+TESTFLOATSONAME = @WLSONAME@$(LIBPREFIX)testfloat$(SOSUFFIX)
+endif
+ifeq "@enable_resource@" "yes"
+TESTFLOATRC = $(LIBPREFIX)testfloat$(RCSUFFIX)
+TESTFLOATRES = $(LIBPREFIX)testfloat$(RESSUFFIX)
+endif
+ifeq "@BUILDDLL@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTFLOATDLL)
+TESTPUBLICINSTALLLIBLINKTARGETS += $(TESTFLOATDLL:%$(DLLSUFFIX)=%$(SOLINKSUFFIX)) $(TESTFLOATDLL:%$(DLLSUFFIX)=%$(SOSUFFIX))
+TESTPUBLICINSTALLLIBLIBTARGETS += $(TESTFLOATLIB)
+TESTPUBLICINSTALLPDBTARGETS += $(TESTFLOATLIB:%$(LIBSUFFIX)=%$(PDBSUFFIX))
+TESTPUBLICLIBTARGETS += $(TESTFLOATLIB)
+else
+TESTPUBLICLIBTARGETS += $(TESTFLOATSTATICLIB)
+endif
+ifeq "@BUILDSTATIC@" "yes"
+TESTPUBLICINSTALLLIBTARGETS += $(TESTFLOATSTATICLIB)
+endif
+endif
+endif
+endif
+TESTPUBLICLINK = $(LINKTESTFLOAT) $(LINKTESTSET) $(LINKTESTINT) $(LINKTESTCORE)
+
+TESTOBJ0	= $(INTTESTOBJ) $(SETTESTOBJ) $(FLOATTESTOBJ) $(STRINGTESTOBJ) \
 	$(FLATZINCTESTOBJ:%.cpp=%$(OBJSUFFIX)) \
+	$(INSTANCETESTOBJ) \
 	$(BRANCHTESTSRC0:%.cpp=%$(OBJSUFFIX)) \
 	$(SEARCHTESTSRC0:%.cpp=%$(OBJSUFFIX)) \
 	$(ARRAYTESTSRC0:%.cpp=%$(OBJSUFFIX)) \
 	$(TESTSRC0:%.cpp=%$(OBJSUFFIX))
+TESTOBJ = $(filter-out $(TESTHARNESSOBJ),$(TESTOBJ0))
 TESTSBJ	= $(TESTOBJ:%$(OBJSUFFIX)=%$(SBJSUFFIX))
 TESTEXE	= test/test$(EXESUFFIX)
+TESTPUBLICRUNNERSMOKEEXE = test/public-runner-smoke$(EXESUFFIX)
+TESTPUBLICINTSMOKEEXE = test/public-int-smoke$(EXESUFFIX)
+ifeq "@enable_set_vars@" "yes"
+TESTPUBLICSETSMOKEEXE = test/public-set-smoke$(EXESUFFIX)
+else
+TESTPUBLICSETSMOKEEXE =
+endif
+ifeq "@enable_float_vars@" "yes"
+TESTPUBLICFLOATSMOKEEXE = test/public-float-smoke$(EXESUFFIX)
+else
+TESTPUBLICFLOATSMOKEEXE =
+endif
+TESTPUBLICSMOKEEXES = $(TESTPUBLICRUNNERSMOKEEXE) \
+	$(TESTPUBLICINTSMOKEEXE) $(TESTPUBLICSETSMOKEEXE) \
+	$(TESTPUBLICFLOATSMOKEEXE)
 BLACKBOXEXECOBJ = $(BLACKBOXEXECSRC:%.cpp=%$(OBJSUFFIX))
 BLACKBOXDLLOBJ = $(BLACKBOXDLLSRC:%.cpp=%$(OBJSUFFIX))
 BLACKBOXEXEC = test/flatzinc/blackbox-exec$(EXESUFFIX)
@@ -1417,6 +1655,7 @@ BUILDDIRS = \
 	$(KERNELBUILDDIRS:%=gecode/%) $(SEARCHBUILDDIRS:%=gecode/%) \
 	$(INTBUILDDIRS:%=gecode/%) $(FLOATBUILDDIRS:%=gecode/%) $(STRINGBUILDDIRS:%=gecode/%) $(SETBUILDDIRS:%=gecode/%) \
 	$(MMBUILDDIRS:%=gecode/%)  \
+	$(INSTANCEBUILDDIRS:%=gecode/%) $(INSTANCEEXEBUILDDIRS) \
 	$(DRIVERBUILDDIRS:%=gecode/%)  \
 	$(GISTBUILDDIRS:%=gecode/%) \
 	$(FLATZINCBUILDDIRS) \
@@ -1435,137 +1674,133 @@ compilelib: mkcompiledirs
 	@$(MAKE) compilesubdirs
 	@$(MAKE) framework
 	@$(MAKE) flatzinc
+	@$(MAKE) instancetool
 
 compileexamples: $(EXAMPLEEXE)
 
 test: mkcompiledirs $(BLACKBOXFIXTURES)
-	@$(MAKE) $(VARIMP) $(TESTEXE)
-
-CHECKTESTS = Branch::Int::Dense::3 \
-	FlatZinc::magic_square \
-	Int::Arithmetic::Abs \
-	Int::Arithmetic::ArgMax \
-	Int::Arithmetic::Max::Nary \
-	Int::Cumulative::Man::Fix::0::4 \
-	Int::Distinct::Random \
-	Int::Extensional::TupleSet::Sparse::IncrementalDelta \
-	Int::Extensional::TupleSet::Auto::DefaultDispatch \
-	Int::Linear::Bool::Int::Lq \
-	Int::MiniModel::LinExpr::Bool::352 \
-	NoGoods::Queens \
-	Search::DFS::Sol::Binary::Nary::Binary::1::1::1 \
-	Set::Dom::Dom::Gr \
-	Set::RelOp::ConstSSI::Union \
-	Set::Sequence::SeqU1 \
-	Set::Wait
+	@$(MAKE) $(VARIMP) $(TESTEXE) $(TESTPUBLICSMOKEEXES)
 
 ifeq "@enable_flatzinc@" "yes"
-CHECKTESTS += FlatZinc::Options FlatZinc::blackbox
 BLACKBOXCHECKENV = \
 	GECODE_TEST_BLACKBOX_EXEC=$(abspath $(BLACKBOXEXEC)) \
 	GECODE_TEST_BLACKBOX_DLL=$(abspath $(BLACKBOXDLL)) \
 	GECODE_TEST_BLACKBOX_LOG=$(BLACKBOXLOG)
 endif
 
+# Dashed regression selection.
 ifeq "@enable_string_vars@" "yes"
-CHECKTESTS += String::Rel::ByteTopContainment
-CHECKTESTS += String::Rel::StructuredRefinement
-CHECKTESTS += String::Match::AggregateBounds::DFA
-CHECKTESTS += String::Match::AggregateBounds::NFA
-CHECKTESTS += String::Match::AggregateBounds::AUTO
-CHECKTESTS += String::GCC::StructuredCounts::Bytes
-CHECKTESTS += String::GCC::StructuredCounts::Scalars
-CHECKTESTS += String::GCC::DuplicateCounts::Consistent
-CHECKTESTS += String::GCC::DuplicateCounts::Conflicting
-CHECKTESTS += String::GCC::DuplicateCounts::Equality
-CHECKTESTS += String::GCC::Shape::CountsShorter
-CHECKTESTS += String::GCC::Shape::CountsLonger
-CHECKTESTS += String::Var::CollectionConstructors
-CHECKTESTS += String::GCC::MustChars
-CHECKTESTS += String::Rel::Construction String::Rel::AggregateBounds \
-	String::Rel::SizeEstimate String::Rel::NSIntSetCopy
-CHECKTESTS += String::Var::FailureAdvisors String::Var::Events \
-	String::Var::Lifecycle
-CHECKTESTS += String::Replace::All \
-	String::Replace::First::EqualResult::Alias \
-	String::Replace::First::EqualResult::Distinct \
-	String::Replace::Last::EqualResult::Alias \
-	String::Replace::Last::EqualResult::Distinct \
-	String::Replace::All::EqualResult::Alias \
-	String::Replace::All::EqualResult::Distinct \
-	String::Replace::First::QueryResult String::Replace::Last::QueryResult \
-	String::Replace::All::QueryResult \
-	String::Replace::First::EmptySource String::Replace::Last::EmptySource \
-	String::Replace::All::EmptyQuery::Bytes \
-	String::Replace::All::EmptyQuery::Scalars \
-	String::Replace::All::VariableQuery \
-	String::Replace::All::OptionalOccurrences::Bytes \
-	String::Replace::All::OptionalOccurrences::Scalars \
-	String::Replace::First::Overlap String::Replace::Last::Overlap
-CHECKTESTS += String::Branch::LengthSelection String::Branch::Positional \
-	String::Branch::LengthReplay String::Branch::SymbolReplay \
-	String::Branch::FixedReplay String::Branch::Recompute
-CHECKTESTS += String::Rel::ScalarIncreasing String::Rel::ScalarDecreasing \
-	String::Substring::ClippedBoundaries String::RFind::Boundaries \
-	String::Predicates::ScalarAlphabet String::Replace::ScalarReplacement
-CHECKTESTS += String::RelOp::Power
-CHECKTESTS += String::RelOp::GConcat::Empty String::Find::Extraction \
-	String::Match::EmptyClass String::Match::EmptyInput \
-	String::Match::EpsilonPattern String::Rel::OptionalIncreasing \
-	String::Rel::OptionalStrictIncreasing
-endif
+DASHEDCHECKTESTS =
+DASHEDCHECKTESTS += String::Rel::ByteTopContainment
+DASHEDCHECKTESTS += String::Rel::StructuredRefinement
+DASHEDCHECKTESTS += String::Match::AggregateBounds::DFA
+DASHEDCHECKTESTS += String::Match::AggregateBounds::NFA
+DASHEDCHECKTESTS += String::Match::AggregateBounds::AUTO
+DASHEDCHECKTESTS += String::GCC::StructuredCounts::Bytes
+DASHEDCHECKTESTS += String::GCC::StructuredCounts::Scalars
+DASHEDCHECKTESTS += String::GCC::DuplicateCounts::Consistent
+DASHEDCHECKTESTS += String::GCC::DuplicateCounts::Conflicting
+DASHEDCHECKTESTS += String::GCC::DuplicateCounts::Equality
+DASHEDCHECKTESTS += String::GCC::Shape::CountsShorter
+DASHEDCHECKTESTS += String::GCC::Shape::CountsLonger
+DASHEDCHECKTESTS += String::Var::CollectionConstructors
+DASHEDCHECKTESTS += String::GCC::MustChars
+DASHEDCHECKTESTS += String::Rel::Construction
+DASHEDCHECKTESTS += String::Rel::AggregateBounds
+DASHEDCHECKTESTS += String::Rel::SizeEstimate
+DASHEDCHECKTESTS += String::Rel::NSIntSetCopy
+DASHEDCHECKTESTS += String::Var::FailureAdvisors
+DASHEDCHECKTESTS += String::Var::Events
+DASHEDCHECKTESTS += String::Var::Lifecycle
+DASHEDCHECKTESTS += String::Replace::All
+DASHEDCHECKTESTS += String::Replace::First::EqualResult::Alias
+DASHEDCHECKTESTS += String::Replace::First::EqualResult::Distinct
+DASHEDCHECKTESTS += String::Replace::Last::EqualResult::Alias
+DASHEDCHECKTESTS += String::Replace::Last::EqualResult::Distinct
+DASHEDCHECKTESTS += String::Replace::All::EqualResult::Alias
+DASHEDCHECKTESTS += String::Replace::All::EqualResult::Distinct
+DASHEDCHECKTESTS += String::Replace::First::QueryResult
+DASHEDCHECKTESTS += String::Replace::Last::QueryResult
+DASHEDCHECKTESTS += String::Replace::All::QueryResult
+DASHEDCHECKTESTS += String::Replace::First::EmptySource
+DASHEDCHECKTESTS += String::Replace::Last::EmptySource
+DASHEDCHECKTESTS += String::Replace::All::EmptyQuery::Bytes
+DASHEDCHECKTESTS += String::Replace::All::EmptyQuery::Scalars
+DASHEDCHECKTESTS += String::Replace::All::VariableQuery
+DASHEDCHECKTESTS += String::Replace::All::OptionalOccurrences::Bytes
+DASHEDCHECKTESTS += String::Replace::All::OptionalOccurrences::Scalars
+DASHEDCHECKTESTS += String::Replace::First::Overlap
+DASHEDCHECKTESTS += String::Replace::Last::Overlap
+DASHEDCHECKTESTS += String::Branch::LengthSelection
+DASHEDCHECKTESTS += String::Branch::Positional
+DASHEDCHECKTESTS += String::Branch::LengthReplay
+DASHEDCHECKTESTS += String::Branch::SymbolReplay
+DASHEDCHECKTESTS += String::Branch::FixedReplay
+DASHEDCHECKTESTS += String::Branch::Recompute
+DASHEDCHECKTESTS += String::Rel::ScalarIncreasing
+DASHEDCHECKTESTS += String::Rel::ScalarDecreasing
+DASHEDCHECKTESTS += String::Substring::ClippedBoundaries
+DASHEDCHECKTESTS += String::RFind::Boundaries
+DASHEDCHECKTESTS += String::Predicates::ScalarAlphabet
+DASHEDCHECKTESTS += String::Replace::ScalarReplacement
+DASHEDCHECKTESTS += String::RelOp::Power
+DASHEDCHECKTESTS += String::RelOp::GConcat::Empty
+DASHEDCHECKTESTS += String::Find::Extraction
+DASHEDCHECKTESTS += String::Match::EmptyClass
+DASHEDCHECKTESTS += String::Match::EmptyInput
+DASHEDCHECKTESTS += String::Match::EpsilonPattern
+DASHEDCHECKTESTS += String::Rel::OptionalIncreasing
+DASHEDCHECKTESTS += String::Rel::OptionalStrictIncreasing
+DASHEDCHECKTESTS += String::Channel::StrToNat::0To999
+DASHEDCHECKTESTS += String::Channel::StrToNat::9To101
+DASHEDCHECKTESTS += String::Channel::StrToNat::1To101
+DASHEDCHECKTESTS += String::Channel::StrToNat::-1To101
+DASHEDCHECKTESTS += String::Channel::StrToNat::Overflow
+DASHEDCHECKTESTS += String::Channel::StrToNat::Boundaries
+DASHEDCHECKTESTS += String::Channel::NatToStr::-1To0
+DASHEDCHECKTESTS += String::Channel::NatToStr::0To2147483646
+DASHEDCHECKTESTS += String::Extensional::DfaReification::Assigned
+DASHEDCHECKTESTS += String::Extensional::DfaReification::Deferred
+DASHEDCHECKTESTS += String::Extensional::StarDecomposition
+DASHEDCHECKTESTS += String::Extensional::RegexReification
+DASHEDCHECKTESTS += String::Extensional::BoundedStar
+DASHEDCHECKTESTS += String::Extensional::C12
+DASHEDCHECKTESTS += String::Extensional::SingletonIntersection
+DASHEDCHECKTESTS += String::Extensional::C13
+DASHEDCHECKTESTS += String::Extensional::ClassParentheses
+DASHEDCHECKTESTS += String::Extensional::Collections
 
-ifeq "@enable_float_vars@" "yes"
-FLOATCHECKTESTS = Float::Arithmetic::PositiveNRootBounds \
-	Float::Arithmetic::PowConsistency \
-	Float::Arithmetic::MultZeroEndpoint \
-	Float::Arithmetic::Pow::N::2::XY::Sol::C \
-	Float::Arithmetic::NRoot::N::2::XY::Sol::C \
-	Float::Arithmetic::Mult::XYZ::Sol::C
-CHECKTESTS += $(FLOATCHECKTESTS)
-REQUIREDFLOATCHECKTESTS = Float::Arithmetic::PositiveNRootBounds \
-	Float::Arithmetic::PowConsistency \
-	Float::Arithmetic::MultZeroEndpoint \
-	Float::Arithmetic::Pow::N::2::XY::Sol::C \
-	Float::Arithmetic::NRoot::N::2::XY::Sol::C \
-	Float::Arithmetic::Mult::XYZ::Sol::C
-endif
+.PHONY: check-dashed
+check: check-dashed
 
-ifeq "@enable_string_vars@" "yes"
-CHECKTESTS += String::Channel::StrToNat::0To999 \
-	String::Channel::StrToNat::9To101 \
-	String::Channel::StrToNat::1To101 \
-	String::Channel::StrToNat::-1To101 \
-	String::Channel::StrToNat::Overflow \
-	String::Channel::StrToNat::Boundaries \
-	String::Channel::NatToStr::-1To0 \
-	String::Channel::NatToStr::0To2147483646
-CHECKTESTS += String::Extensional::DfaReification::Assigned \
-	String::Extensional::DfaReification::Deferred \
-	String::Extensional::StarDecomposition \
-	String::Extensional::RegexReification \
-	String::Extensional::BoundedStar \
-	String::Extensional::C12 \
-	String::Extensional::SingletonIntersection \
-	String::Extensional::C13 \
-	String::Extensional::ClassParentheses \
-	String::Extensional::Collections
-endif
-
-# A basic integrity test
-check: test
-	@for t in $(REQUIREDFLOATCHECKTESTS); do \
-		case " $(CHECKTESTS) " in *" $$t "*) ;; \
-		*) echo "Required Float check test is missing: $$t" >&2; exit 1 ;; \
-		esac; \
-		if ! $(RUNENVIRONMENT) $(TESTEXE) -list | grep -Fqx "$$t"; then \
-			echo "Required Float check test is not registered: $$t" >&2; \
+check-dashed: test
+	@registered="$$( $(RUNENVIRONMENT) $(TESTEXE) -list )" || exit 1; \
+	for t in $(DASHEDCHECKTESTS); do \
+		if ! printf '%s\n' "$$registered" | grep -Fq "$$t"; then \
+			echo "Missing Dashed test: $$t" >&2; \
 			exit 1; \
 		fi; \
 	done
 	$(BLACKBOXCHECKENV) $(RUNENVIRONMENT) \
 		$(TESTEXE) -iter 2 -threads 0 -fixprob 1 \
-		$(CHECKTESTS:%=-test %)
+		$(DASHEDCHECKTESTS:%=-test %)
+endif
+
+# A basic integrity test
+check: test
+	@for t in $(TESTPUBLICSMOKEEXES); do \
+		$(RUNENVIRONMENT) $$t || exit 1; \
+	done
+	$(BLACKBOXCHECKENV) $(RUNENVIRONMENT) \
+		$(TESTEXE) -iter 2 -threads 0 -fixprob 1 -tag check
+
+# The standard test suite without sweep tests
+check-standard: test
+	$(BLACKBOXCHECKENV) $(RUNENVIRONMENT) $(TESTEXE) -tag standard
+
+# Really heavy sweep tests
+check-sweep: test
+	$(BLACKBOXCHECKENV) $(RUNENVIRONMENT) $(TESTEXE) -tag sweep
 
 .PHONY: regenerate
 regenerate:
@@ -1604,12 +1839,12 @@ VIS = @ALLVIS@
 VISDEP = $(VIS) \
 	$(top_srcdir)/misc/genvarimp.py Makefile
 
-gecode/kernel/var-type.hpp: $(VISDEP)
+gecode/kernel/var-type.hpp: $(VISDEP) | mkcompiledirs
 	$(UVRUN) $(top_srcdir)/misc/genvarimp.py -typehpp $(VIS) > $@
-gecode/kernel/var-imp.hpp: $(VISDEP)
+gecode/kernel/var-imp.hpp: $(VISDEP) | mkcompiledirs
 	$(UVRUN) $(top_srcdir)/misc/genvarimp.py -header $(VIS) > $@
 
-$(ALLOBJ) $(ALLSBJ) $(TESTOBJ) $(TESTSBJ): $(VARIMP)
+$(ALLOBJ) $(ALLSBJ) $(TESTOBJ) $(TESTSBJ) $(TESTAUXOBJ) $(TESTHARNESSOBJ): $(VARIMP) | mkcompiledirs
 
 #
 # Object targets
@@ -1677,6 +1912,13 @@ gecode/minimodel/%$(SBJSUFFIX): $(top_srcdir)/gecode/minimodel/%.cpp
 	$(CXX) $(CXXFLAGS) @GECODE_BUILD_MINIMODEL_FLAG@ \
 	@COMPILESBJ@$@ @CXXIN@$<
 
+gecode/instance/%$(OBJSUFFIX): $(top_srcdir)/gecode/instance/%.cpp
+	$(CXX) $(CXXFLAGS) @GECODE_BUILD_INSTANCE_FLAG@ \
+	@COMPILEOBJ@$@ @CXXIN@$<
+gecode/instance/%$(SBJSUFFIX): $(top_srcdir)/gecode/instance/%.cpp
+	$(CXX) $(CXXFLAGS) @GECODE_BUILD_INSTANCE_FLAG@ \
+	@COMPILESBJ@$@ @CXXIN@$<
+
 gecode/driver/%$(OBJSUFFIX): $(top_srcdir)/gecode/driver/%.cpp
 	$(CXX) $(CXXFLAGS) @GECODE_BUILD_DRIVER_FLAG@ \
 	@COMPILEOBJ@$@ @CXXIN@$<
@@ -1692,6 +1934,22 @@ examples/%$(SBJSUFFIX): $(top_srcdir)/examples/%.cpp
 	$(CXX) $(CXXFLAGS) $(EXAMPLES_EXTRA_CXXFLAGS) $(QT_CPPFLAGS) \
 	@COMPILESBJ@$@ @CXXIN@$<
 
+
+$(TESTCOREOBJ): $(top_srcdir)/test/test.cpp
+	$(CXX) $(CXXFLAGS) $(subst GECODE_BUILD_SUPPORT,GECODE_BUILD_TEST,@GECODE_BUILD_SUPPORT_FLAG@) \
+		@COMPILEOBJ@$@ @CXXIN@$<
+
+$(TESTINTSEAMOBJ): $(top_srcdir)/test/int.cpp
+	$(CXX) $(CXXFLAGS) $(subst GECODE_BUILD_SUPPORT,GECODE_BUILD_TESTINT,@GECODE_BUILD_SUPPORT_FLAG@) \
+		@COMPILEOBJ@$@ @CXXIN@$<
+
+$(TESTSETSEAMOBJ): $(top_srcdir)/test/set.cpp
+	$(CXX) $(CXXFLAGS) $(subst GECODE_BUILD_SUPPORT,GECODE_BUILD_TESTSET,@GECODE_BUILD_SUPPORT_FLAG@) \
+		@COMPILEOBJ@$@ @CXXIN@$<
+
+$(TESTFLOATSEAMOBJ): $(top_srcdir)/test/float.cpp
+	$(CXX) $(CXXFLAGS) $(subst GECODE_BUILD_SUPPORT,GECODE_BUILD_TESTFLOAT,@GECODE_BUILD_SUPPORT_FLAG@) \
+		@COMPILEOBJ@$@ @CXXIN@$<
 
 test/%$(OBJSUFFIX): $(top_srcdir)/test/%.cpp
 	$(CXX) $(CXXFLAGS) $(EXAMPLES_EXTRA_CXXFLAGS) \
@@ -1728,27 +1986,27 @@ $(GISTMOCSRC:%.cpp=%$(SBJSUFFIX)): gecode/gist/moc_%$(SBJSUFFIX): gecode/gist/mo
 	@COMPILESBJ@$@ @CXXIN@$<
 
 .PRECIOUS: gecode/gist/moc_%.cpp
-gecode/gist/moc_%.cpp: $(top_srcdir)/gecode/gist/%.hh
+gecode/gist/moc_%.cpp: $(top_srcdir)/gecode/gist/%.hh | mkcompiledirs
 	$(MOC) $(CPPFLAGS) -pgecode/gist $< -o $@
 
 .PRECIOUS: gecode/flatzinc/%.cpp gecode/flatzinc/%.hh
 ifeq "@HAVE_FLEXBISON@" "yes"
 gecode/flatzinc/lexer.yy.cpp: \
 	$(top_srcdir)/gecode/flatzinc/lexer.lxx \
-	$(top_srcdir)/gecode/flatzinc/parser.tab.hpp
-	flex -ogecode/flatzinc/lexer.yy.cpp \
+	$(top_srcdir)/gecode/flatzinc/parser.tab.hpp | mkcompiledirs
+	flex -L -ogecode/flatzinc/lexer.yy.cpp \
 		$(top_srcdir)/gecode/flatzinc/lexer.lxx
 
 gecode/flatzinc/parser.tab.hpp gecode/flatzinc/parser.tab.cpp: \
-	$(top_srcdir)/gecode/flatzinc/parser.yxx
+	$(top_srcdir)/gecode/flatzinc/parser.yxx | mkcompiledirs
 	bison -t -o gecode/flatzinc/parser.tab.cpp -d $<
 else
 ifneq "$(top_srcdir)" "."
-gecode/flatzinc/lexer.yy.cpp: $(top_srcdir)/gecode/flatzinc/lexer.yy.cpp
+gecode/flatzinc/lexer.yy.cpp: $(top_srcdir)/gecode/flatzinc/lexer.yy.cpp | mkcompiledirs
 	cp $(@:%=$(top_srcdir)/%) $@
-gecode/flatzinc/parser.tab.hpp: $(top_srcdir)/gecode/flatzinc/parser.tab.hpp
+gecode/flatzinc/parser.tab.hpp: $(top_srcdir)/gecode/flatzinc/parser.tab.hpp | mkcompiledirs
 	cp $(@:%=$(top_srcdir)/%) $@
-gecode/flatzinc/parser.tab.cpp: $(top_srcdir)/gecode/flatzinc/parser.tab.cpp
+gecode/flatzinc/parser.tab.cpp: $(top_srcdir)/gecode/flatzinc/parser.tab.cpp | mkcompiledirs
 	cp $(@:%=$(top_srcdir)/%) $@
 endif
 endif
@@ -1787,9 +2045,9 @@ ifeq "@BUILD_MACOS_FRAMEWORK@" "yes"
 export LINKALL = -F. -framework gecode
 else
 export LINKALL = \
-	$(LINKFLATZINC) $(LINKDRIVER) $(LINKGIST) \
-	$(LINKSEARCH) $(LINKMM) $(LINKSET) $(LINKSTRING) $(LINKFLOAT) $(LINKMPFR) $(LINKINT) \
-	$(LINKKERNEL) $(LINKSUPPORT) $(LINKMM) $(LINKSET) $(LINKATOMIC) $(LINKDL)
+	$(LINKFLATZINC) $(LINKDRIVER) $(LINKINSTANCE) $(LINKGIST) \
+	$(LINKSTRING) $(LINKSEARCH) $(LINKMM) $(LINKSET) $(LINKFLOAT) $(LINKMPFR) $(LINKINT) \
+	$(LINKKERNEL) $(LINKSUPPORT) $(LINKATOMIC) $(LINKDL)
 endif
 
 $(SUPPORTDLL): $(SUPPORTOBJ)
@@ -1839,9 +2097,15 @@ $(MMDLL): $(MMOBJ) $(SUPPORTDLL) $(KERNELDLL) $(INTDLL) $(SETDLL) $(FLOATDLL)
 		@LINKOUTPUT@$(MMDLL)
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
-$(DRIVERDLL): $(DRIVEROBJ) $(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) $(INTDLL) $(MMDLL) $(GISTDLL)
+$(INSTANCEDLL): $(INSTANCEOBJ) $(SUPPORTDLL) $(KERNELDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(INSTANCEOBJ) $(INSTANCESONAME) \
+		@DLLPATH@ $(LINKSUPPORT) $(LINKKERNEL) $(LINKINT) \
+		@LINKOUTPUT@$(INSTANCEDLL)
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+$(DRIVERDLL): $(DRIVEROBJ) $(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) $(INTDLL) $(INSTANCEDLL) $(MMDLL) $(GISTDLL)
 	$(CXX) $(DLLFLAGS) $(DRIVEROBJ) $(DRIVERSONAME) \
-		@DLLPATH@ $(LINKSUPPORT) $(LINKKERNEL) $(LINKSEARCH) $(LINKINT) $(LINKMM) $(LINKGIST) \
+		@DLLPATH@ $(LINKSUPPORT) $(LINKKERNEL) $(LINKSEARCH) $(LINKINT) $(LINKINSTANCE) $(LINKMM) $(LINKGIST) \
 		@LINKOUTPUT@$(DRIVERDLL)
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
@@ -1852,13 +2116,41 @@ $(GISTDLL): $(GISTOBJ) $(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) $(INTDLL)
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
 $(FLATZINCDLL): $(FLATZINCOBJ) $(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) \
-	$(INTDLL) $(SETDLL) $(STRINGDLL) $(FLOATDLL) $(GISTDLL) $(MMDLL) $(DRIVERDLL)
+	$(INTDLL) $(SETDLL) $(STRINGDLL) $(FLOATDLL) $(GISTDLL) $(MMDLL) $(INSTANCEDLL) $(DRIVERDLL)
 	$(CXX) $(DLLFLAGS) $(FLATZINCOBJ) $(FLATZINCSONAME) \
 		@DLLPATH@ $(LINKSUPPORT) $(LINKKERNEL) $(LINKSEARCH) $(LINKINT) \
-		$(LINKSET) $(LINKSTRING) $(LINKFLOAT) $(LINKMM) $(LINKGIST) $(LINKDRIVER) $(LINKQT) \
+		$(LINKSET) $(LINKSTRING) $(LINKFLOAT) $(LINKMM) $(LINKGIST) $(LINKINSTANCE) $(LINKDRIVER) $(LINKQT) \
 		$(LINKDL) @LINKOUTPUT@$(FLATZINCDLL)
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
 	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+ifneq "$(TESTCOREDLL)" ""
+$(TESTCOREDLL): $(TESTCOREOBJ) $(SEARCHDLL) $(INTDLL) $(KERNELDLL) $(SUPPORTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTCOREOBJ) $(TESTCORESONAME) \
+		@DLLPATH@ $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) @LINKOUTPUT@$(TESTCOREDLL)
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+endif
+ifneq "$(TESTINTDLL)" ""
+$(TESTINTDLL): $(TESTINTSEAMOBJ) $(TESTCOREDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTINTSEAMOBJ) $(TESTINTSONAME) \
+		@DLLPATH@ $(LINKTESTCORE) $(LINKINT) $(LINKSEARCH) $(LINKKERNEL) $(LINKSUPPORT) @LINKOUTPUT@$(TESTINTDLL)
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+endif
+ifneq "$(TESTSETDLL)" ""
+$(TESTSETDLL): $(TESTSETSEAMOBJ) $(TESTINTDLL) $(TESTCOREDLL) $(SETDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTSETSEAMOBJ) $(TESTSETSONAME) \
+		@DLLPATH@ $(LINKTESTINT) $(LINKTESTCORE) $(LINKSET) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) @LINKOUTPUT@$(TESTSETDLL)
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+endif
+ifneq "$(TESTFLOATDLL)" ""
+$(TESTFLOATDLL): $(TESTFLOATSEAMOBJ) $(TESTCOREDLL) $(FLOATDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTFLOATSEAMOBJ) $(TESTFLOATSONAME) \
+		@DLLPATH@ $(LINKTESTCORE) $(LINKFLOAT) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) @LINKOUTPUT@$(TESTFLOATDLL)
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOLINKSUFFIX))
+	$(CREATELINK) $@ $(@:%$(DLLSUFFIX)=%$(SOSUFFIX))
+endif
 else
 export LINKALL =
 
@@ -1945,12 +2237,23 @@ $(MMDLL) $(MMLIB): $(MMOBJ) $(MMRES) \
 	$(MANIFEST) -manifest $(MMDLL).manifest \
 		    -outputresource:$(MMDLL)\;2
 ifeq "@enable_resource@" "yes"
+$(INSTANCERC):
+	$(RCGEN) $(INSTANCEDLL) $(INSTANCEALLHDR) $(INSTANCESRC) > $@
+endif
+$(INSTANCEDLL) $(INSTANCELIB): $(INSTANCEOBJ) $(INSTANCERES) \
+	$(SUPPORTDLL) $(KERNELDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(INSTANCEOBJ) $(INSTANCERES) \
+		@DLLPATH@ @LINKOUTPUT@$(INSTANCEDLL) $(GLDFLAGS)
+	$(FIXMANIFEST) $(INSTANCEDLL).manifest
+	$(MANIFEST) -manifest $(INSTANCEDLL).manifest \
+		    -outputresource:$(INSTANCEDLL)\;2
+ifeq "@enable_resource@" "yes"
 $(DRIVERRC):
 	$(RCGEN) $(DRIVERDLL) $(DRIVERHDR) $(DRIVERSRC) > $@
 endif
 $(DRIVERDLL) $(DRIVERLIB): $(DRIVEROBJ) $(DRIVERRES) \
 	$(SUPPORTDLL) $(KERNELDLL) \
-	$(SEARCHDLL) $(INTDLL) $(MMDLL) $(GISTDLL)
+	$(SEARCHDLL) $(INTDLL) $(INSTANCEDLL) $(MMDLL) $(GISTDLL)
 	$(CXX) $(DLLFLAGS) $(DRIVEROBJ) $(DRIVERRES) \
 		@DLLPATH@ @LINKOUTPUT@$(DRIVERDLL) $(GLDFLAGS)
 	$(FIXMANIFEST) $(DRIVERDLL).manifest
@@ -1973,12 +2276,56 @@ $(FLATZINCRC):
 endif
 $(FLATZINCDLL) $(FLATZINCLIB): $(FLATZINCOBJ) $(FLATZINCRES) \
 	$(SUPPORTDLL) $(KERNELDLL) $(SEARCHDLL) $(INTDLL) \
-	$(SETDLL) $(STRINGDLL) $(FLOATDLL) $(GISTDLL) $(MMDLL) $(DRIVERDLL)
+	$(SETDLL) $(STRINGDLL) $(FLOATDLL) $(GISTDLL) $(MMDLL) $(INSTANCEDLL) $(DRIVERDLL)
 	$(CXX) $(DLLFLAGS) $(FLATZINCOBJ) $(FLATZINCRES) \
 		@DLLPATH@ @LINKOUTPUT@$(FLATZINCDLL) $(GLDFLAGS) $(LINKQT) $(LINKDL)
 	$(FIXMANIFEST) $(FLATZINCDLL).manifest
 	$(MANIFEST) -manifest $(FLATZINCDLL).manifest \
 		    -outputresource:$(FLATZINCDLL)\;2
+ifneq "$(TESTCOREDLL)" ""
+ifeq "@enable_resource@" "yes"
+$(TESTCORERC): | mkcompiledirs
+	$(RCGEN) $(TESTCOREDLL) test/test.cpp test/test.hh test/test.hpp > $@
+endif
+$(TESTCOREDLL) $(TESTCORELIB): $(TESTCOREOBJ) $(TESTCORERES) $(SEARCHDLL) $(INTDLL) $(KERNELDLL) $(SUPPORTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTCOREOBJ) $(TESTCORERES) \
+		@DLLPATH@ @LINKOUTPUT@$(TESTCOREDLL) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $(TESTCOREDLL).manifest
+	$(MANIFEST) -manifest $(TESTCOREDLL).manifest -outputresource:$(TESTCOREDLL)\;2
+endif
+ifneq "$(TESTINTDLL)" ""
+ifeq "@enable_resource@" "yes"
+$(TESTINTRC): | mkcompiledirs
+	$(RCGEN) $(TESTINTDLL) test/int.cpp test/int.hh test/int.hpp > $@
+endif
+$(TESTINTDLL) $(TESTINTLIB): $(TESTINTSEAMOBJ) $(TESTINTRES) $(TESTCOREDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTINTSEAMOBJ) $(TESTINTRES) \
+		@DLLPATH@ @LINKOUTPUT@$(TESTINTDLL) $(LINKTESTCORE) $(LINKINT) $(LINKSEARCH) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $(TESTINTDLL).manifest
+	$(MANIFEST) -manifest $(TESTINTDLL).manifest -outputresource:$(TESTINTDLL)\;2
+endif
+ifneq "$(TESTSETDLL)" ""
+ifeq "@enable_resource@" "yes"
+$(TESTSETRC): | mkcompiledirs
+	$(RCGEN) $(TESTSETDLL) test/set.cpp test/set.hh test/set.hpp > $@
+endif
+$(TESTSETDLL) $(TESTSETLIB): $(TESTSETSEAMOBJ) $(TESTSETRES) $(TESTINTDLL) $(TESTCOREDLL) $(SETDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTSETSEAMOBJ) $(TESTSETRES) \
+		@DLLPATH@ @LINKOUTPUT@$(TESTSETDLL) $(LINKTESTINT) $(LINKTESTCORE) $(LINKSET) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $(TESTSETDLL).manifest
+	$(MANIFEST) -manifest $(TESTSETDLL).manifest -outputresource:$(TESTSETDLL)\;2
+endif
+ifneq "$(TESTFLOATDLL)" ""
+ifeq "@enable_resource@" "yes"
+$(TESTFLOATRC): | mkcompiledirs
+	$(RCGEN) $(TESTFLOATDLL) test/float.cpp test/float.hh test/float.hpp > $@
+endif
+$(TESTFLOATDLL) $(TESTFLOATLIB): $(TESTFLOATSEAMOBJ) $(TESTFLOATRES) $(TESTCOREDLL) $(FLOATDLL) $(INTDLL)
+	$(CXX) $(DLLFLAGS) $(TESTFLOATSEAMOBJ) $(TESTFLOATRES) \
+		@DLLPATH@ @LINKOUTPUT@$(TESTFLOATDLL) $(LINKTESTCORE) $(LINKFLOAT) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $(TESTFLOATDLL).manifest
+	$(MANIFEST) -manifest $(TESTFLOATDLL).manifest -outputresource:$(TESTFLOATDLL)\;2
+endif
 endif
 
 #
@@ -2009,6 +2356,9 @@ $(SETSTATICLIB): $(SETOBJ)
 $(MMSTATICLIB): $(MMOBJ)
 	$(AR) $(ARFLAGS) $@ $(MMOBJ)
 	$(RANLIB) $@
+$(INSTANCESTATICLIB): $(INSTANCEOBJ)
+	$(AR) $(ARFLAGS) $@ $(INSTANCEOBJ)
+	$(RANLIB) $@
 $(DRIVERSTATICLIB): $(DRIVEROBJ)
 	$(AR) $(ARFLAGS) $@ $(DRIVEROBJ)
 	$(RANLIB) $@
@@ -2018,6 +2368,22 @@ $(GISTSTATICLIB): $(GISTOBJ)
 $(FLATZINCSTATICLIB): $(FLATZINCOBJ)
 	$(AR) $(ARFLAGS) $@ $(FLATZINCOBJ)
 	$(RANLIB) $@
+$(TESTCORESTATICLIB): $(TESTCOREOBJ)
+	$(AR) $(ARFLAGS) $@ $(TESTCOREOBJ)
+	$(RANLIB) $@
+$(TESTINTSTATICLIB): $(TESTINTSEAMOBJ)
+	$(AR) $(ARFLAGS) $@ $(TESTINTSEAMOBJ)
+	$(RANLIB) $@
+ifeq "@enable_set_vars@" "yes"
+$(TESTSETSTATICLIB): $(TESTSETSEAMOBJ)
+	$(AR) $(ARFLAGS) $@ $(TESTSETSEAMOBJ)
+	$(RANLIB) $@
+endif
+ifeq "@enable_float_vars@" "yes"
+$(TESTFLOATSTATICLIB): $(TESTFLOATSEAMOBJ)
+	$(AR) $(ARFLAGS) $@ $(TESTFLOATSEAMOBJ)
+	$(RANLIB) $@
+endif
 
 #
 # Mac OS X Framework
@@ -2074,18 +2440,80 @@ endif
 
 ifeq "@enable_resource@" "yes"
 TESTRES = $(TESTEXE).res
+TESTPUBLICRUNNERSMOKERES = $(TESTPUBLICRUNNERSMOKEEXE).res
+TESTPUBLICINTSMOKERES = $(TESTPUBLICINTSMOKEEXE).res
+ifeq "@enable_set_vars@" "yes"
+TESTPUBLICSETSMOKERES = $(TESTPUBLICSETSMOKEEXE).res
+else
+TESTPUBLICSETSMOKERES =
+endif
+ifeq "@enable_float_vars@" "yes"
+TESTPUBLICFLOATSMOKERES = $(TESTPUBLICFLOATSMOKEEXE).res
+else
+TESTPUBLICFLOATSMOKERES =
+endif
 $(TESTEXE).rc:
-	$(RCGEN) $(TESTEXE) $(TESTSRC) $(TESTHDR) > $@
+	$(RCGEN) $(TESTEXE) $(TESTSRC) $(TESTHDR) $(TESTMAINSRC) > $@
+$(TESTPUBLICRUNNERSMOKEEXE).rc:
+	$(RCGEN) $(TESTPUBLICRUNNERSMOKEEXE) $(TESTPUBLICRUNNERSMOKESRC) test/test.hh test/test.hpp > $@
+$(TESTPUBLICINTSMOKEEXE).rc:
+	$(RCGEN) $(TESTPUBLICINTSMOKEEXE) $(TESTPUBLICINTSMOKESRC) test/test.hh test/test.hpp test/int.hh test/int.hpp > $@
+ifeq "@enable_set_vars@" "yes"
+$(TESTPUBLICSETSMOKEEXE).rc:
+	$(RCGEN) $(TESTPUBLICSETSMOKEEXE) $(TESTPUBLICSETSMOKESRC) test/test.hh test/test.hpp test/int.hh test/int.hpp test/set.hh test/set.hpp > $@
+endif
+ifeq "@enable_float_vars@" "yes"
+$(TESTPUBLICFLOATSMOKEEXE).rc:
+	$(RCGEN) $(TESTPUBLICFLOATSMOKEEXE) $(TESTPUBLICFLOATSMOKESRC) test/test.hh test/test.hpp test/float.hh test/float.hpp > $@
+endif
+$(TESTEXE).rc $(TESTPUBLICRUNNERSMOKEEXE).rc $(TESTPUBLICINTSMOKEEXE).rc \
+	$(TESTPUBLICSETSMOKEEXE:%=%.rc) $(TESTPUBLICFLOATSMOKEEXE:%=%.rc): | mkcompiledirs
 else
 TESTRES =
+TESTPUBLICRUNNERSMOKERES =
+TESTPUBLICINTSMOKERES =
+TESTPUBLICSETSMOKERES =
+TESTPUBLICFLOATSMOKERES =
 endif
-$(TESTEXE): $(TESTOBJ) $(TESTRES) $(ALLLIB)
-	$(CXX) @EXEOUTPUT@$@ $(TESTOBJ) $(TESTRES) $(DLLPATH) $(CXXFLAGS) \
-	$(LINKALL) $(GLDFLAGS) $(LINKQT) $(LINKCPPROFILER)
+$(TESTEXE): $(TESTMAINOBJ) $(TESTOBJ) $(TESTRES) $(ALLLIB) $(TESTPUBLICLIBTARGETS)
+	$(CXX) @EXEOUTPUT@$@ $(TESTMAINOBJ) $(TESTOBJ) $(TESTRES) $(DLLPATH) $(CXXFLAGS) \
+	$(TESTPUBLICLINK) $(LINKALL) $(GLDFLAGS) $(LINKQT) $(LINKCPPROFILER)
 	$(FIXMANIFEST) $@.manifest $(DLLSUFFIX)
 	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
 
-$(BLACKBOXEXECOBJ) $(BLACKBOXDLLOBJ): | mkcompiledirs
+$(TESTOBJ) $(TESTAUXOBJ) $(BLACKBOXEXECOBJ) $(BLACKBOXDLLOBJ): | mkcompiledirs
+
+$(TESTPUBLICRUNNERSMOKEEXE): $(TESTPUBLICRUNNERSMOKEOBJ) $(TESTPUBLICLIBTARGETS) $(TESTPUBLICRUNNERSMOKERES) $(ALLLIB)
+	$(CXX) @EXEOUTPUT@$@ $(TESTPUBLICRUNNERSMOKEOBJ)  $(TESTPUBLICRUNNERSMOKERES) \
+		$(DLLPATH) $(CXXFLAGS) \
+		$(LINKTESTCORE) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $@.manifest $(DLLSUFFIX)
+	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
+
+$(TESTPUBLICINTSMOKEEXE): $(TESTPUBLICINTSMOKEOBJ) $(TESTPUBLICLIBTARGETS) $(TESTPUBLICINTSMOKERES) $(ALLLIB)
+	$(CXX) @EXEOUTPUT@$@ $(TESTPUBLICINTSMOKEOBJ)  $(TESTPUBLICINTSMOKERES) \
+		$(DLLPATH) $(CXXFLAGS) \
+		$(LINKTESTINT) $(LINKTESTCORE) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $@.manifest $(DLLSUFFIX)
+	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
+
+ifeq "@enable_set_vars@" "yes"
+$(TESTPUBLICSETSMOKEEXE): $(TESTPUBLICSETSMOKEOBJ) $(TESTPUBLICLIBTARGETS) $(TESTPUBLICSETSMOKERES) $(ALLLIB)
+	$(CXX) @EXEOUTPUT@$@ $(TESTPUBLICSETSMOKEOBJ)  $(TESTPUBLICSETSMOKERES) \
+		$(DLLPATH) $(CXXFLAGS) \
+		$(LINKTESTSET) $(LINKTESTINT) $(LINKTESTCORE) $(LINKSET) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $@.manifest $(DLLSUFFIX)
+	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
+endif
+
+ifeq "@enable_float_vars@" "yes"
+$(TESTPUBLICFLOATSMOKEEXE): $(TESTPUBLICFLOATSMOKEOBJ) $(TESTPUBLICLIBTARGETS) $(TESTPUBLICFLOATSMOKERES) $(ALLLIB)
+	$(CXX) @EXEOUTPUT@$@ $(TESTPUBLICFLOATSMOKEOBJ)  $(TESTPUBLICFLOATSMOKERES) \
+		$(DLLPATH) $(CXXFLAGS) \
+		$(LINKTESTFLOAT) $(LINKTESTCORE) $(LINKFLOAT) $(LINKSEARCH) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $@.manifest $(DLLSUFFIX)
+	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
+endif
 
 $(BLACKBOXEXEC): $(BLACKBOXEXECOBJ)
 	$(CXX) @EXEOUTPUT@$@ $(BLACKBOXEXECOBJ) $(CXXFLAGS)
@@ -2122,6 +2550,27 @@ $(FLATZINCEXE): $(FLATZINCEXEOBJ) $(FLATZINCEXERES) $(ALLLIB)
 	$(FIXMANIFEST) $@.manifest
 	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
 
+.PHONY: instancetool
+ifeq "@enable_instance@" "yes"
+instancetool: $(INSTANCEEXE)
+else
+instancetool:
+endif
+
+ifeq "@enable_resource@" "yes"
+INSTANCEEXERES = $(INSTANCEEXE).res
+$(INSTANCEEXE).rc:
+	$(RCGEN) $(INSTANCEEXE) $(INSTANCEEXESRC) > $@
+else
+INSTANCEEXERES =
+endif
+$(INSTANCEEXE): $(INSTANCEEXEOBJ) $(INSTANCEEXERES) $(ALLLIB)
+	$(CXX) @EXEOUTPUT@$@ $(INSTANCEEXEOBJ) $(INSTANCEEXERES) \
+		$(DLLPATH) $(CXXFLAGS) \
+	$(LINKINSTANCE) $(LINKINT) $(LINKKERNEL) $(LINKSUPPORT) $(GLDFLAGS)
+	$(FIXMANIFEST) $@.manifest
+	$(MANIFEST) -manifest $@.manifest -outputresource:$@\;1
+
 
 #
 # Autoconf
@@ -2145,7 +2594,7 @@ doxygen.conf: $(top_srcdir)/doxygen/doxygen.conf.in config.status
 #
 
 ENABLEDOCSEARCH = @ENABLEDOCSEARCH@
-DOXYGEN_MIN_VERSION = 1.17.0
+DOXYGEN_MIN_VERSION = 1.18.0
 
 .PHONY: doc
 
@@ -2201,7 +2650,7 @@ doc: mkcompiledirs $(ALLGECODEHDR:%=$(top_srcdir)/%) $(VARIMPHDR) \
 		$(ALLSRC:%=$(top_srcdir)/%) $(DOCSRC)
 	@doxygen_version=`doxygen --version 2>/dev/null`; \
 	case "$$doxygen_version" in \
-	  1.17|1.17.*|1.18|1.18.*|1.19|1.19.*|1.[2-9][0-9]|1.[2-9][0-9].*|[2-9]|[2-9].*) ;; \
+	  1.18|1.18.*|1.19|1.19.*|1.[2-9][0-9]|1.[2-9][0-9].*|[2-9]|[2-9].*) ;; \
 	  "") echo "Doxygen >= $(DOXYGEN_MIN_VERSION) is required for make doc"; exit 1 ;; \
 	  *) echo "Doxygen >= $(DOXYGEN_MIN_VERSION) is required for make doc (found $$doxygen_version)"; exit 1 ;; \
 	esac
@@ -2236,7 +2685,7 @@ endif
 
 endif
 
-doinstallheaders: $(INSTALLHDR:%=$(top_srcdir)/%) $(EXTRA_HEADERS) $(VARIMPHDR) $(FLATZINCCONFIG)
+doinstallheaders: $(INSTALLHDR:%=$(top_srcdir)/%) $(EXTRA_HEADERS) $(VARIMPHDR) $(FLATZINCCONFIG) $(TESTPUBLICINSTALLHDR:%=$(top_srcdir)/%)
 	mkdir -p $(DESTDIR)$(includedir) && \
 	(cd $(top_srcdir) && tar cf - $(INSTALLHDR)) | \
 	  (cd $(DESTDIR)$(includedir) && tar xf -) && \
@@ -2246,6 +2695,12 @@ doinstallheaders: $(INSTALLHDR:%=$(top_srcdir)/%) $(EXTRA_HEADERS) $(VARIMPHDR) 
 	for_extraheaders="$(EXTRA_HEADERS)" && \
 	  for f in $$for_extraheaders; do \
 	    cp $$f $(DESTDIR)$(includedir)/$$f; done && \
+	for_publictestheaders="$(TESTPUBLICINSTALLHDR)" && \
+	  if test -n "$$for_publictestheaders"; then \
+	    mkdir -p $(DESTDIR)$(includedir)/test; \
+	  fi && \
+	  for f in $$for_publictestheaders; do \
+	    cp $(top_srcdir)/$$f $(DESTDIR)$(includedir)/test; done && \
 	for_flatconf="$(FLATZINCCONFIG)" && \
 	  if test -n "$$for_flatconf"; then \
 	    mkdir -p $(DESTDIR)$(datadir)/minizinc/solvers && \
@@ -2359,7 +2814,8 @@ clean:
 	$(RMF) doxygen.log doxygen.hh doxygen.conf.use stat.hh \
 		 changelog.hh doxygen.hh license.hh header.html
 	$(RMF) $(ALLOBJ) $(ALLSBJ) $(ALLOBJ:%$(OBJSUFFIX)=%.pdb)
-	$(RMF) $(TESTOBJ) $(TESTSBJ) $(TESTOBJ:%$(OBJSUFFIX)=%.pdb)
+	$(RMF) $(TESTOBJ) $(TESTHARNESSOBJ) $(TESTAUXOBJ) $(TESTSBJ) \
+		$(TESTOBJ:%$(OBJSUFFIX)=%.pdb) $(TESTAUXOBJ:%$(OBJSUFFIX)=%.pdb)
 	$(RMF) $(BLACKBOXEXECOBJ) $(BLACKBOXDLLOBJ) \
 		$(BLACKBOXEXECOBJ:%$(OBJSUFFIX)=%.pdb) \
 		$(BLACKBOXDLLOBJ:%$(OBJSUFFIX)=%.pdb)
@@ -2376,6 +2832,14 @@ clean:
 		$(EXAMPLEEXE:%=%.rc) $(EXAMPLEEXE:%=%.res)
 	$(RMF) $(TESTEXE:%.exe=%.pdb) $(TESTEXE:%=%.manifest) \
 		$(TESTEXE:%=%.rc) $(TESTEXE:%=%.res)
+	$(RMF) $(TESTPUBLICRUNNERSMOKEEXE:%.exe=%.pdb) $(TESTPUBLICRUNNERSMOKEEXE:%=%.manifest) \
+		$(TESTPUBLICRUNNERSMOKEEXE:%=%.rc) $(TESTPUBLICRUNNERSMOKEEXE:%=%.res)
+	$(RMF) $(TESTPUBLICINTSMOKEEXE:%.exe=%.pdb) $(TESTPUBLICINTSMOKEEXE:%=%.manifest) \
+		$(TESTPUBLICINTSMOKEEXE:%=%.rc) $(TESTPUBLICINTSMOKEEXE:%=%.res)
+	$(RMF) $(TESTPUBLICSETSMOKEEXE:%.exe=%.pdb) $(TESTPUBLICSETSMOKEEXE:%=%.manifest) \
+		$(TESTPUBLICSETSMOKEEXE:%=%.rc) $(TESTPUBLICSETSMOKEEXE:%=%.res)
+	$(RMF) $(TESTPUBLICFLOATSMOKEEXE:%.exe=%.pdb) $(TESTPUBLICFLOATSMOKEEXE:%=%.manifest) \
+		$(TESTPUBLICFLOATSMOKEEXE:%=%.rc) $(TESTPUBLICFLOATSMOKEEXE:%=%.res)
 	$(RMF) $(BLACKBOXEXEC:%.exe=%.pdb) $(BLACKBOXEXEC:%=%.manifest) \
 		$(BLACKBOXDLL:%$(DLLSUFFIX)=%$(LIBSUFFIX)) \
 		$(BLACKBOXDLL:%$(DLLSUFFIX)=%$(PDBSUFFIX)) \
@@ -2385,6 +2849,8 @@ clean:
 		$(BLACKBOXLOG).dll_model $(BLACKBOXLOG).dll_parallel
 	$(RMF) $(FLATZINCEXE:%.exe=%.pdb) $(FLATZINCEXE:%=%.manifest) \
 		$(FLATZINCEXE:%=%.rc) $(FLATZINCEXE:%=%.res)
+	$(RMF) $(INSTANCEEXE:%.exe=%.pdb) $(INSTANCEEXE:%=%.manifest) \
+		$(INSTANCEEXE:%=%.rc) $(INSTANCEEXE:%=%.res)
 
 veryclean: clean
 	$(RMF) $(LIBTARGETS) \
@@ -2394,11 +2860,16 @@ veryclean: clean
 		$(LIBTARGETS:%$(DLLSUFFIX)=%$(SOSUFFIX))
 	$(RMF) $(EXAMPLEEXE)
 	$(RMF) $(TESTEXE)
+	$(RMF) $(TESTPUBLICRUNNERSMOKEEXE)
+	$(RMF) $(TESTPUBLICINTSMOKEEXE)
+	$(RMF) $(TESTPUBLICSETSMOKEEXE)
+	$(RMF) $(TESTPUBLICFLOATSMOKEEXE)
 	$(RMF) $(BLACKBOXFIXTURES)
 	$(RMF) $(FLATZINCEXE)
+	$(RMF) $(INSTANCEEXE)
 	$(RMF) doc ChangeLog
-	$(RMF) $(ALLOBJ:%$(OBJSUFFIX)=%.gcno) $(TESTOBJ:%$(OBJSUFFIX)=%.gcno)
-	$(RMF) $(ALLOBJ:%$(OBJSUFFIX)=%.gcda) $(TESTOBJ:%$(OBJSUFFIX)=%.gcda)
+	$(RMF) $(ALLOBJ:%$(OBJSUFFIX)=%.gcno) $(TESTOBJ:%$(OBJSUFFIX)=%.gcno) $(TESTAUXOBJ:%$(OBJSUFFIX)=%.gcno)
+	$(RMF) $(ALLOBJ:%$(OBJSUFFIX)=%.gcda) $(TESTOBJ:%$(OBJSUFFIX)=%.gcda) $(TESTAUXOBJ:%$(OBJSUFFIX)=%.gcda)
 
 distclean: veryclean
 	$(RMF) $(VARIMP)

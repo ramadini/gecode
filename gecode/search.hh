@@ -47,6 +47,10 @@
 #include <chrono>
 #include <initializer_list>
 #include <atomic>
+#ifdef GECODE_HAS_EXPERIMENTAL
+#include <cstdint>
+#include <functional>
+#endif
 
 #include <gecode/kernel.hh>
 
@@ -709,7 +713,100 @@ namespace Gecode { namespace Search {
 
 namespace Gecode { namespace Search {
 
+  class WorkerControlAccess;
+
+  /**
+   * \brief External control for the requested number of search workers
+   *
+   * A worker control is a copyable handle. Copies share the same request
+   * and can be used concurrently. An empty handle disables adjustment.
+   * DFS and BAB support worker control, as do experimental AStar and CABS.
+   * The resolved Options::threads value fixes the engine's worker capacity.
+   * Requests range from zero to that capacity; zero pauses search without
+   * discarding its state. This also applies to an engine with capacity one.
+   * Without thread support, use controls from one thread; attaching a zero
+   * request or calling request(0) raises InvalidWorkerRequest.
+   *
+   * For example, the caller can keep a handle for an external scheduler:
+   * \code
+   * Search::Options options;
+   * options.threads = 8;
+   * Search::WorkerControl control(2);
+   * options.worker_control = control;
+   * DFS<Model> engine(root,options);
+   *
+   * // Safe from another thread while engine.next() is running.
+   * control.request(6);
+   * control.request(0); // Pause
+   * control.request(1); // Resume
+   * \endcode
+   *
+   * Requests take effect cooperatively at scheduler boundaries. A decrease
+   * lets excess workers finish their current search action before parking.
+   * An increase wakes parked workers. Parked operating-system threads retain
+   * their stacks and search state, so capacity should cover the largest
+   * allocation the engine may receive. Adjustment preserves search correctness;
+   * parallel exploration order and search statistics remain nondeterministic.
+   *
+   * A shared control identity can attach to one leaf engine only. Sharing it
+   * between engines, attaching it to an enclosing meta-engine, or reusing it
+   * after engine destruction raises WorkerControlInUse. Copies may outlive
+   * the engine; subsequent in-range requests are harmless. Engine destruction
+   * detaches its state but does not make the identity reusable.
+   *
+   * Restart-based search retains its DFS or BAB leaf control across restarts.
+   * For portfolio search, give each asset a distinct control through its
+   * engine builder. Controlled assets require a parallel outer PBS; sequential
+   * PBS rejects them with WorkerControlInUse before consuming roots or builders.
+   * PBS completes each next() round after every active asset reports. A paused
+   * asset observes the internal round stop and reports without resuming search;
+   * if all active assets are paused, next() waits until one resumes.
+   *
+   * The caller enforces any shared worker budget. Decrease one asset's request
+   * before increasing another's to keep the requested sum within that budget.
+   * Workers finishing their current actions can still cause temporary
+   * oversubscription. Gecode provides no acknowledgement that a decrease has
+   * taken effect and chooses no allocation policy.
+   *
+   * \ingroup TaskModelSearch
+   */
+  class GECODE_SEARCH_EXPORT WorkerControl {
+  private:
+    class State;
+    State* state;
+    friend class WorkerControlAccess;
+  public:
+    /// Construct an empty handle
+    WorkerControl(void) noexcept;
+    /// Construct an engaged handle with initial request \a requested (zero pauses)
+    explicit WorkerControl(unsigned int requested);
+    /// Copy constructor
+    WorkerControl(const WorkerControl& control);
+    /// Assignment operator
+    WorkerControl& operator =(const WorkerControl& control);
+    /// Destructor
+    ~WorkerControl(void);
+    /// Whether this handle is engaged
+    bool engaged(void) const noexcept;
+    /// Return the requested number of workers (zero also denotes an empty handle)
+    unsigned int requested(void) const noexcept;
+    /**
+     * \brief Request \a workers workers (zero pauses the engine)
+     *
+     * Returns without waiting for workers to reach the requested count.
+     * Throws UninitializedWorkerControl for an empty handle, or
+     * InvalidWorkerRequest if \a workers exceeds the fixed capacity or
+     * is zero in a build without thread support.
+     */
+    void request(unsigned int workers);
+    /// Return the fixed worker capacity, or zero before attachment
+    unsigned int capacity(void) const noexcept;
+  };
+
     class Stop;
+#ifdef GECODE_HAS_EXPERIMENTAL
+    class HeuristicGuidance;
+#endif
 
     /**
      * \brief %Search engine options
@@ -754,11 +851,19 @@ namespace Gecode { namespace Search {
       bool clone;
       /// Number of threads to use
       double threads;
+      /**
+       * External worker control
+       *
+       * After option expansion, \a threads is the immutable worker capacity.
+       * Requests through this handle never change \a threads. An empty handle
+       * disables adjustment; see WorkerControl for lifetime and scheduling rules.
+       */
+      WorkerControl worker_control;
       /// Create a clone after every \a c_d commits (commit distance)
       unsigned int c_d;
       /// Create a clone during recomputation if distance is greater than \a a_d (adaptive distance)
       unsigned int a_d;
-      /// Discrepancy limit (for LDS)
+      /// Discrepancy limit (for LDS, reaching it does not stop the engine)
       unsigned int d_l;
       /// Number of assets (engines) in a portfolio
       unsigned int assets;
@@ -772,6 +877,14 @@ namespace Gecode { namespace Search {
       Cutoff* cutoff;
       /// Tracer object for tracing search
       SearchTracer* tracer;
+#ifdef GECODE_HAS_EXPERIMENTAL
+      /// Guidance for heuristic search (AStar and CABS, not copied)
+      const HeuristicGuidance* guidance;
+      /// Maximal beam width for CABS (zero for no limit)
+      unsigned long int max_width;
+      /// Maximal number of stored nodes for CABS (zero for no limit)
+      unsigned long int frontier_limit;
+#endif
       /// Default options
       GECODE_SEARCH_EXPORT static const Options def;
       /// Initialize with default values
@@ -782,6 +895,8 @@ namespace Gecode { namespace Search {
     };
 
 }}
+
+#include <gecode/search/worker-control.hh>
 
 #include <gecode/search/options.hpp>
 
@@ -881,6 +996,11 @@ namespace Gecode { namespace Search {
 
   /**
    * \brief %Stop-object based on time
+   *
+   * Time limits are checked at search boundaries. Expiry does not wake an
+   * engine paused by WorkerControl; next() remains blocked until a positive
+   * request resumes the engine and it reaches a normal stop check.
+   *
    * \ingroup TaskModelSearchStop
    */
   class GECODE_SEARCH_EXPORT TimeStop : public Stop {
@@ -941,6 +1061,13 @@ namespace Gecode { namespace Search {
    * \brief %Search engine implementation interface
    */
   class GECODE_SEARCH_EXPORT Engine : public HeapAllocated {
+  protected:
+    /// Control retained for the lifetime of a leaf engine
+    WorkerControl worker_control;
+    /// Construct a meta engine without worker control
+    Engine(void);
+    /// Construct a leaf engine and bind worker control to \a capacity
+    Engine(const Options& o, unsigned int capacity);
   public:
     /// Return next solution (nullptr, if none exists or search has been stopped)
     virtual Space* next(void) = 0;
@@ -948,6 +1075,10 @@ namespace Gecode { namespace Search {
     virtual Statistics statistics(void) const = 0;
     /// Check whether engine has been stopped
     virtual bool stopped(void) const = 0;
+#ifdef GECODE_HAS_EXPERIMENTAL
+    /// Whether the engine stopped at a local limit (such as a CABS width limit) and cannot continue
+    virtual bool limited(void) const;
+#endif
     /// Constrain future solutions to be better than \a b (raises exception)
     virtual void constrain(const Space& b);
     /// Reset engine to restart at space \a s (does nothing)
@@ -1097,6 +1228,134 @@ namespace Gecode {
 
 #include <gecode/search/dfs.hpp>
 
+#ifdef GECODE_HAS_EXPERIMENTAL
+namespace Gecode { namespace Search {
+
+  /**
+   * \brief Guidance for heuristic search engines (experimental)
+   *
+   * The bound is an optimistic objective value for a stable space: a lower
+   * bound when minimizing, an upper bound when maximizing, and the exact
+   * objective for a solution. It must agree with the model's constrain
+   * function. The optional rank orders nodes (lower first) but is never
+   * used for pruning.
+   *
+   * The optional dominance predicate returns whether every completion of
+   * the second space is matched by a completion of the first that is not
+   * worse. It must be transitive. CABS uses it to prune nodes in the same
+   * layer. If a dominance key is given, only nodes with equal keys are
+   * compared. Without a key, every node offered to the beam is compared
+   * with every node already in it.
+   *
+   * A* and CABS clone and propagate every child of every node they
+   * expand, also close to the root where domains are large. The cost of a
+   * node is thus a clone plus propagation at shallow depth, so models
+   * should use propagators that stay cheap there.
+   *
+   * Callbacks must only read the space passed to them. With several threads
+   * they can run concurrently.
+   * \ingroup TaskModelSearch
+   */
+  class HeuristicGuidance {
+  public:
+    /// Objective direction
+    enum Sense { MINIMIZE, MAXIMIZE };
+    /// Function evaluating a stable space
+    typedef std::function<std::int64_t(const Space&)> Evaluate;
+    /// Objective direction
+    Sense sense;
+    /// Optimistic objective bound (required)
+    Evaluate bound;
+    /// Node rank (optional, lower first)
+    Evaluate rank;
+    /// Whether the first space dominates the second (optional)
+    std::function<bool(const Space&,const Space&)> dominates;
+    /// Dominance key (optional)
+    std::function<std::size_t(const Space&)> dominance_key;
+    /// Initialize guidance
+    HeuristicGuidance(Sense s, Evaluate b, Evaluate r=Evaluate())
+      : sense(s), bound(std::move(b)), rank(std::move(r)) {}
+  };
+
+}}
+
+namespace Gecode {
+
+  /**
+   * \brief A* search engine (experimental)
+   *
+   * Expands nodes in order of their bound, then their rank, using the
+   * guidance from Search::Options::guidance. Like BAB, next() returns
+   * improving solutions and exhausting the search proves the last
+   * solution optimal.
+   *
+   * All open nodes are stored as clones, so c_d and a_d are ignored.
+   * Tracing is not supported.
+   * \ingroup TaskModelSearch
+   */
+  template<class T>
+  class AStar : public Search::Base<T> {
+  public:
+    /// Initialize engine for space \a s and options \a o
+    AStar(T* s, const Search::Options& o=Search::Options::def);
+    /// Whether engine does best solution search
+    static const bool best = true;
+  };
+
+  /// Perform A* search for subclass \a T of space \a s and options \a o
+  template<class T>
+  T* astar(T* s, const Search::Options& o=Search::Options::def);
+
+  /// Return an A* search engine builder
+  template<class T>
+  SEB astar(const Search::Options& o=Search::Options::def);
+
+}
+
+#include <gecode/search/astar.hpp>
+
+namespace Gecode {
+
+  /**
+   * \brief Complete anytime beam search engine (experimental)
+   *
+   * Explores the tree layer by layer and keeps the best nodes of each
+   * layer, ordered by rank or, without rank, by bound. The first pass
+   * keeps one node per layer. If a pass discarded nodes that could
+   * improve the incumbent, the search restarts with twice the width.
+   * The guidance is taken from Search::Options::guidance. Like BAB,
+   * next() returns improving solutions and exhausting the search proves
+   * the last solution optimal.
+   *
+   * Search stops when the width would exceed Search::Options::max_width or
+   * the stored nodes would exceed Search::Options::frontier_limit. Nodes are
+   * stored as clones, so c_d and a_d are ignored. Tracing is not supported.
+   * Statistics::restart counts the restarts.
+   * \ingroup TaskModelSearch
+   */
+  template<class T>
+  class CABS : public Search::Base<T> {
+  public:
+    /// Initialize engine for space \a s and options \a o
+    CABS(T* s, const Search::Options& o=Search::Options::def);
+    /// Whether engine does best solution search
+    static const bool best = true;
+  };
+
+  /// Perform CABS search for subclass \a T of space \a s and options \a o
+  template<class T>
+  T* cabs(T* s, const Search::Options& o=Search::Options::def);
+
+  /// Return a CABS search engine builder
+  template<class T>
+  SEB cabs(const Search::Options& o=Search::Options::def);
+
+}
+
+#include <gecode/search/cabs.hpp>
+
+#endif
+
 namespace Gecode {
 
   /**
@@ -1146,6 +1405,18 @@ namespace Gecode {
 
   /**
    * \brief Limited discrepancy search engine
+   *
+   * The engine explores the paths of the search tree with at most
+   * Search::Options::d_l discrepancies, allowing more discrepancies in each
+   * iteration, starting from none.
+   *
+   * When next() returns nullptr and stopped() returns false, either the
+   * search tree has been explored completely, or the discrepancy limit has
+   * been reached while parts of the tree are still unexplored. The engine
+   * does not report which: a search that finds no (further) solution only
+   * proves that none exists if no path of the tree has more discrepancies
+   * than the limit.
+   *
    * \ingroup TaskModelSearch
    */
   template<class T>
@@ -1159,6 +1430,10 @@ namespace Gecode {
 
   /**
    * \brief Invoke limited-discrepancy search for \a s as root node and options\a o
+   *
+   * Returning nullptr does not prove that there is no solution when the
+   * discrepancy limit has been reached, see LDS.
+   *
    * \ingroup TaskModelSearch
    */
   template<class T>
@@ -1265,6 +1540,14 @@ namespace Gecode {
    * The engine will run a portfolio with a number of assets as defined
    * by the options \a o. The engine supports parallel execution of
    * assets by using the number of threads as defined by the options.
+   * An external worker control in \a o is supported only for a single
+   * homogeneous asset. Multiple controlled assets require explicit engine
+   * builders, each with its own control and immutable worker capacity.
+   * PBS does not allocate workers or adjust those controls.
+   *
+   * When the assets are restart-based engines, the portfolio takes
+   * ownership of the cutoff in \a o and the assets share its sequence:
+   * each restart of an asset takes the next value of the sequence.
    *
    * The class \a T can implement member functions
    * \code virtual bool master(const MetaInfo& mi) \endcode
@@ -1285,8 +1568,23 @@ namespace Gecode {
   public:
     /// Initialize with engines running copies of \a s with options \a o
     PBS(T* s, const Search::Options& o=Search::Options::def);
-    /// Initialize with engine builders \a sebs
+    /**
+     * Initialize with engine builders \a sebs
+     *
+     * The stop object of \a o is checked for each builder's engine with the
+     * statistics of that engine, as is the stop object of the builder.
+     *
+     * The outer options must not contain a worker control. Each builder can
+     * instead supply a distinct control for its underlying engine.
+     * In parallel PBS, the outer thread count limits how many builders run,
+     * in array order; each builder's options set its own engine's thread count.
+     *
+     * With experimental search, AStar and CABS builders can be used
+     * together with BAB builders.
+     */
     PBS(T* s, SEBs& sebs, const Search::Options& o=Search::Options::def);
+    /// Constrain future portfolio solutions to be better than \a b
+    void constrain(const T& b);
     /// Whether engine does best solution search
     static const bool best = E<T>::best;
   };
@@ -1297,6 +1595,8 @@ namespace Gecode {
    * The engine will run a portfolio with a number of assets as defined
    * by the options \a o. The engine supports parallel execution of
    * assets by using the number of threads as defined by the options.
+   * An external worker control is supported only when \a o selects one
+   * asset. PBS does not implement worker-allocation policy.
    *
    * The class \a T can implement member functions
    * \code virtual bool master(const MetaInfo& mi) \endcode

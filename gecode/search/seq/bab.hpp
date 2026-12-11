@@ -79,7 +79,10 @@ namespace Gecode { namespace Search { namespace Seq {
      */
     start();
     while (true) {
-      if (stop(opt))
+      // An exhausted search is complete, even when a limit has been reached
+      if ((cur == nullptr) && path.empty())
+        return nullptr;
+      if (stop_seq(opt))
         return nullptr;
       // Recompute and add constraint if necessary
       while (cur == nullptr) {
@@ -185,13 +188,17 @@ namespace Gecode { namespace Search { namespace Seq {
     d = 0;
     mark = 0;
     delete cur;
-    if ((s == nullptr) || (s->status(*this) == SS_FAILED)) {
+    // Reset the statistics first, so that a failed root is counted
+    Worker::reset();
+    if (s == nullptr) {
+      cur = nullptr;
+    } else if (s->status(*this) == SS_FAILED) {
+      fail++;
       delete s;
       cur = nullptr;
     } else {
       cur = s;
     }
-    Worker::reset();
   }
 
   template<class Tracer>

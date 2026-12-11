@@ -2,7 +2,7 @@
 
 ![Gecode](images/gecode-logo-100.png "Gecode")
 
-_Dashed_ is a bounded-length string variable solver integrated into Gecode 6.4 and
+_Dashed_ is a bounded-length string variable solver integrated into Gecode 6.6.2 and
 based on the _dashed string_ representation. We refer to [1] for more details about dashed strings.
 It was previously known as _G-Strings_. This repository contains the maintained Dashed
 implementation together with the Gecode source tree on which it is built, and the old 
@@ -14,7 +14,7 @@ The bundled compiler currently supports Linux x86-64.
 
 Gecode is an open source C++ toolkit for developing constraint-based systems
 and applications. Its existing package, library, namespace, and header names
-are preserved for source and binary compatibility.
+are preserved for compatibility with existing source code. Rebuilding downstream applications is recommended when upgrading from earlier releases.
 
 [![CI](https://github.com/ramadini/gecode/actions/workflows/build.yml/badge.svg)](https://github.com/ramadini/gecode/actions/workflows/build.yml)
 
@@ -26,6 +26,10 @@ constraint-programming toolkit.
 In particular,
 Gecode comes with
 [extensive tutorial and reference documentation](https://gecode.github.io/documentation.html).
+The tutorial *Modeling and Programming with Gecode* explains how to model
+and solve problems with Gecode, and the reference documentation describes
+the complete API.
+
 The build and package instructions below describe this Dashed-enabled tree.
 The [Dashed engineering and performance report](docs/dashed-final-report.md)
 summarizes the final refactoring, validation, and benchmark results w.r.t. G-Strings.
@@ -60,6 +64,9 @@ Version metadata shared by autoconf and CMake lives in `gecode-version.m4`.
 | `--enable-flatzinc` | `GECODE_ENABLE_FLATZINC` | Supported directly | Default `ON` |
 | `--enable-mpfr` | `GECODE_ENABLE_MPFR` | Supported directly | Default `ON`; uses `find_package(MPFR)` |
 | `--enable-allocator` | `GECODE_ENABLE_ALLOCATOR` | Supported directly | Default `ON` |
+| `--enable-experimental` | `GECODE_ENABLE_EXPERIMENTAL` | Supported directly | Default `OFF`; enables preview APIs |
+| `--enable-instance` | `GECODE_ENABLE_INSTANCE` | Supported directly | Default `ON`; enabled with the driver |
+| None | `GECODE_ENABLE_MIMALLOC` | CMake-only | Default `OFF`; private allocator backend |
 | `--enable-audit` | `GECODE_ENABLE_AUDIT` | Supported directly | Default `OFF` |
 | None | `GECODE_ENABLE_FAULT_INJECTION` | CMake-only | Test-only, process-global failpoints in an isolated single-threaded `check-fault` suite; default `OFF` |
 | None | `GECODE_SANITIZER` | CMake-only | `address`, `undefined`, `address-undefined`, or `thread`; currently requires GCC/Clang-style flags |
@@ -147,6 +154,8 @@ cd gecode
 Official Gecode source releases do not include Dashed.
 
 ## Contributing to Dashed
+
+The [repository guide](AGENTS.md) describes the source organization, build, and testing conventions.
 
 Submit fixes and improvements as pull requests against this repository's
 `master` branch.

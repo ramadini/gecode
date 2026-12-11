@@ -139,8 +139,9 @@ namespace Gecode { namespace Search { namespace Par {
 
 
   forceinline
-  PortfolioStop::PortfolioStop(Stop* so0)
-    : so(so0), tostop(nullptr) {}
+  PortfolioStop::PortfolioStop(Stop* so0, Stop* po0,
+                               const WorkerControl& control)
+    : so(so0), po(po0), worker_control(control), tostop(nullptr) {}
 
   forceinline void
   PortfolioStop::share(std::atomic<bool>* ts) {
@@ -163,6 +164,15 @@ namespace Gecode { namespace Search { namespace Par {
     return slave->stopped();
   }
   template<class Collect>
+  forceinline bool
+  Slave<Collect>::limited(void) const {
+#ifdef GECODE_HAS_EXPERIMENTAL
+    return slave->limited();
+#else
+    return false;
+#endif
+  }
+  template<class Collect>
   forceinline Support::Terminator*
   Slave<Collect>::terminator(void) const {
     return const_cast<Completion*>(&completion);
@@ -171,6 +181,11 @@ namespace Gecode { namespace Search { namespace Par {
   forceinline void
   Slave<Collect>::wait(void) {
     completion.wait();
+  }
+  template<class Collect>
+  forceinline void
+  Slave<Collect>::wake(void) {
+    static_cast<PortfolioStop*>(stop)->wake();
   }
   template<class Collect>
   forceinline void
@@ -191,7 +206,7 @@ namespace Gecode { namespace Search { namespace Par {
                     const Statistics& stat0)
     : stat(stat0), slaves(heap.alloc<Slave<Collect>*>(n)),
       n_slaves(n), n_active(n),
-      slave_stop(false), tostop(false), n_busy(0) {
+      slave_stop(false), incomplete(false), tostop(false), n_busy(0) {
     // Initialize slaves
     for (unsigned int i=0U; i<n_slaves; i++) {
       slaves[i] = new Slave<Collect>(this,engines[i],stops[i]);
@@ -205,16 +220,25 @@ namespace Gecode { namespace Search { namespace Par {
   PBS<Collect>::report(Slave<Collect>* slave, Space* s) {
     // If b is false the report should be repeated (solution was worse)
     bool b = true;
+    bool wake = false;
     m.acquire();
     if (s != nullptr) {
       b = solutions.add(s,slave);
-      if (b)
+      if (b) {
         tostop.store(true, std::memory_order_release);
-    } else if (slave->stopped()) {
-      if (!tostop.load(std::memory_order_acquire))
+        wake = true;
+      }
+    } else if (slave->stopped() && !slave->limited()) {
+      if (!tostop.load(std::memory_order_acquire)) {
         slave_stop.store(true, std::memory_order_release);
+        tostop.store(true, std::memory_order_release);
+        wake = true;
+      }
     } else {
-      // Move slave to inactive, as it has exhausted its engine
+      // The slave is done or stopped at a local limit (then search is incomplete)
+      if (slave->limited())
+        incomplete = true;
+      // Move slave to inactive
       unsigned int i=0;
       while (slaves[i] != slave)
         i++;
@@ -222,7 +246,11 @@ namespace Gecode { namespace Search { namespace Par {
       assert(n_active > 0);
       std::swap(slaves[i],slaves[--n_active]);
       tostop.store(true, std::memory_order_release);
+      wake = true;
     }
+    if (wake)
+      for (unsigned int i=0U; i<n_active; i++)
+        slaves[i]->wake();
     if (b) {
       if (--n_busy == 0)
         idle.signal();
@@ -244,33 +272,36 @@ namespace Gecode { namespace Search { namespace Par {
   Space*
   PBS<Collect>::next(void) {
     m.acquire();
-    if (solutions.empty()) {
-      // Clear all
-      tostop.store(false, std::memory_order_release);
+    if (solutions.empty())
       slave_stop.store(false, std::memory_order_release);
+    while (solutions.empty() && (n_active > 0) &&
+           !slave_stop.load(std::memory_order_acquire)) {
+      // Clear the internal stop used to interrupt sibling slaves
+      tostop.store(false, std::memory_order_release);
 
       // Invariant: all slaves are idle!
       assert(n_busy == 0);
       assert(!tostop.load(std::memory_order_acquire));
 
-      if (n_active > 0) {
-        // Run all active slaves
-        n_busy = n_active;
-        for (unsigned int i=0U; i<n_active; i++) {
-          // Consume the previous completion before reusing this slave.  The
-          // initial signal handles the first submission.
-          slaves[i]->wait();
-          Support::Thread::run(slaves[i]);
-        }
-        m.release();
-        // Wait for all slaves to become idle
-        idle.wait();
-        m.acquire();
+      // Run all active slaves
+      n_busy = n_active;
+      for (unsigned int i=0U; i<n_active; i++) {
+        // Consume the previous completion before reusing this slave.  The
+        // initial signal handles the first submission.
+        slaves[i]->wait();
+        Support::Thread::run(slaves[i]);
       }
+      m.release();
+      // Wait for all slaves to become idle
+      idle.wait();
+      m.acquire();
     }
 
     // Invariant all slaves are idle!
     assert(n_busy == 0);
+
+    if (solutions.empty() && (n_active == 0) && incomplete)
+      slave_stop.store(true, std::memory_order_release);
 
     Space* s;
 

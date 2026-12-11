@@ -108,8 +108,11 @@ namespace Gecode { namespace Search { namespace Seq {
   Probe<Tracer>::reset(Space* s, unsigned int d0) {
     tracer.round();
     delete cur;
-    while (!ds.empty())
-      delete ds.pop().space();
+    while (!ds.empty()) {
+      Node n = ds.pop();
+      delete n.space();
+      delete n.choice();
+    }
     cur = s; d = d0; exhausted = true;
     if (tracer)
       tracer.ei()->invalidate();
@@ -133,8 +136,11 @@ namespace Gecode { namespace Search { namespace Seq {
   Probe<Tracer>::~Probe(void) {
     tracer.done();
     delete cur;
-    while (!ds.empty())
-      delete ds.pop().space();
+    while (!ds.empty()) {
+      Node n = ds.pop();
+      delete n.space();
+      delete n.choice();
+    }
   }
 
   template<class Tracer>
@@ -321,16 +327,19 @@ namespace Gecode { namespace Search { namespace Seq {
   forceinline void
   LDS<Tracer>::reset(Space* s) {
     delete root; root=nullptr; d=0;
+    // Reset the statistics first, so that a failed root is counted
+    e.reset(nullptr,0);
+    if (s == nullptr)
+      return;
     e.node = 1;
-    if ((s == nullptr) || (s->status(e) == SS_FAILED)) {
+    if (s->status(e) == SS_FAILED) {
       delete s;
       e.fail++;
-      e.reset(nullptr,0);
     } else {
       if (opt.d_l > 0) {
         root = s->clone();
       }
-      e.reset(s,0);
+      e.init(s);
     }
   }
 

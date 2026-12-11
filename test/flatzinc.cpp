@@ -65,6 +65,54 @@ namespace Test { namespace FlatZinc {
 
     TupleSetAutoRepresentation tuple_set_auto_representation;
 
+#ifdef GECODE_HAS_FLOAT_VARS
+    /// Verify that the float improvement cut prunes the incumbent value
+    /// before the objective is assigned.
+    class FloatCutExcludesIncumbent : public Base {
+    private:
+      /// Return the objective bound after constraining by an incumbent
+      /// with objective 0.5
+      static bool cutBound(const std::string& source,
+                           Gecode::FloatNum& bound) {
+        using Gecode::FlatZinc::FlatZincSpace;
+        Gecode::FlatZinc::Printer p;
+        std::stringstream ss(source);
+        std::unique_ptr<FlatZincSpace>
+          fg(Gecode::FlatZinc::parse(ss, p, olog));
+        if (!fg || (fg->status() == Gecode::SS_FAILED))
+          return false;
+        std::unique_ptr<FlatZincSpace>
+          best(static_cast<FlatZincSpace*>(fg->clone()));
+        Gecode::rel(*best, best->fv[0], Gecode::FRT_EQ, 0.5);
+        if (best->status() == Gecode::SS_FAILED)
+          return false;
+        std::unique_ptr<FlatZincSpace>
+          s(static_cast<FlatZincSpace*>(fg->clone()));
+        s->constrain(*best);
+        if ((s->status() == Gecode::SS_FAILED) || s->fv[0].assigned())
+          return false;
+        bound = (source.find("minimize") != std::string::npos) ?
+          s->fv[0].max() : s->fv[0].min();
+        return true;
+      }
+    public:
+      FloatCutExcludesIncumbent(void)
+        : Base("FlatZinc::Float::CutExcludesIncumbent") {}
+
+      virtual bool run(void) {
+        Gecode::FloatNum minBound, maxBound;
+        return
+          cutBound("var 0.0..1.0: x :: output_var;\nsolve minimize x;\n",
+                   minBound) &&
+          cutBound("var 0.0..1.0: x :: output_var;\nsolve maximize x;\n",
+                   maxBound) &&
+          (minBound < 0.5) && (maxBound > 0.5);
+      }
+    };
+
+    FloatCutExcludesIncumbent float_cut_excludes_incumbent;
+#endif
+
     /// Verify that statistics do not override an explicit Gist mode.
     class GistStatisticsMode : public Base {
     private:
@@ -81,7 +129,8 @@ namespace Test { namespace FlatZinc {
       }
     public:
       GistStatisticsMode(void)
-        : Base("FlatZinc::Options::GistStatisticsMode") {}
+        : Base("FlatZinc::Options::GistStatisticsMode",
+               TestTags::check()) {}
 
       virtual bool run(void) {
         return
@@ -96,6 +145,7 @@ namespace Test { namespace FlatZinc {
 #ifndef GECODE_HAS_GIST
     /// Verify that unavailable Gist mode is rejected instead of running search.
     FlatZincErrorTest gist_unavailable(
+      TestTags::check(),
       "Options::GistUnavailable",
       "var 1..1: x :: output_var;\nsolve satisfy;\n",
       {"-mode", "gist", "-s"},
@@ -108,7 +158,16 @@ namespace Test { namespace FlatZinc {
                              const std::string& expected, bool allSolutions,
                              std::vector<std::string> cmdlineOpt,
                              OutputCheck check, BeforeRun before)
-    : Base("FlatZinc::"+name), _name(name), _source(source), _expected(expected),
+    : FlatZincTest(TestTags::standard(), name, source, expected, allSolutions,
+                   cmdlineOpt, check, before) {}
+
+  FlatZincTest::FlatZincTest(TestTags tags, const std::string& name,
+                             const std::string& source,
+                             const std::string& expected, bool allSolutions,
+                             std::vector<std::string> cmdlineOpt,
+                             OutputCheck check, BeforeRun before)
+    : Base("FlatZinc::"+name, tags), _name(name), _source(source),
+      _expected(expected),
       _allSolutions(allSolutions), _cmdlineOpt(cmdlineOpt),
       _check(check), _before(before) {}
 
@@ -116,7 +175,14 @@ namespace Test { namespace FlatZinc {
                                        const std::string& source,
                                        std::vector<std::string> cmdlineOpt,
                                        std::string expectedMessage)
-    : FlatZincTest(name, source, "", false, cmdlineOpt),
+    : FlatZincErrorTest(TestTags::standard(), name, source, cmdlineOpt,
+                        expectedMessage) {}
+
+  FlatZincErrorTest::FlatZincErrorTest(TestTags tags, const std::string& name,
+                                       const std::string& source,
+                                       std::vector<std::string> cmdlineOpt,
+                                       std::string expectedMessage)
+    : FlatZincTest(tags, name, source, "", false, cmdlineOpt),
       _expectedMessage(expectedMessage) {}
 
   bool

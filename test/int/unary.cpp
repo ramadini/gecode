@@ -61,8 +61,9 @@ namespace Test { namespace Int { namespace Unary {
     }
   public:
     /// Create and register test
-    ManFixPUnary(const Gecode::IntArgs& p0, int o, Gecode::IntPropLevel ipl0)
-      : Test("Unary::Man::Fix::"+str(o)+"::"+str(p0)+"::"+str(ipl0),
+    ManFixPUnary(TestTags tags, const Gecode::IntArgs& p0,
+                 int o, Gecode::IntPropLevel ipl0)
+      : Test(tags,"Unary::Man::Fix::"+str(o)+"::"+str(p0)+"::"+str(ipl0),
              p0.size(),o,o+st(p0),false,ipl0),
         p(p0) {
       testsearch = false;
@@ -102,8 +103,9 @@ namespace Test { namespace Int { namespace Unary {
     }
   public:
     /// Create and register test
-    OptFixPUnary(const Gecode::IntArgs& p0, int o, Gecode::IntPropLevel ipl0)
-      : Test("Unary::Opt::Fix::"+str(o)+"::"+str(p0)+"::"+str(ipl0),
+    OptFixPUnary(TestTags tags, const Gecode::IntArgs& p0,
+                 int o, Gecode::IntPropLevel ipl0)
+      : Test(tags,"Unary::Opt::Fix::"+str(o)+"::"+str(p0)+"::"+str(ipl0),
              2*p0.size(),o,o+st(p0),false,ipl0), p(p0), l(o+st(p)/2) {
       testsearch = false;
       contest = CTL_NONE;
@@ -147,8 +149,9 @@ namespace Test { namespace Int { namespace Unary {
     int off;
   public:
     /// Create and register test
-    ManFlexUnary(int n, int minP, int maxP, int o, Gecode::IntPropLevel ipl0)
-      : Test("Unary::Man::Flex::"+str(o)+"::"+str(n)+"::"
+    ManFlexUnary(TestTags tags, int n, int minP, int maxP,
+                 int o, Gecode::IntPropLevel ipl0)
+      : Test(tags,"Unary::Man::Flex::"+str(o)+"::"+str(n)+"::"
              +str(minP)+"::"+str(maxP)+"::"+str(ipl0),
              2*n,0,n*maxP,false,ipl0), _minP(minP), _maxP(maxP), off(o) {
       testsearch = false;
@@ -206,8 +209,9 @@ namespace Test { namespace Int { namespace Unary {
     }
   public:
     /// Create and register test
-    OptFlexUnary(int n, int minP, int maxP, int o, Gecode::IntPropLevel ipl0)
-      : Test("Unary::Opt::Flex::"+str(o)+"::"+str(n)+"::"
+    OptFlexUnary(TestTags tags, int n, int minP, int maxP,
+                 int o, Gecode::IntPropLevel ipl0)
+      : Test(tags,"Unary::Opt::Flex::"+str(o)+"::"+str(n)+"::"
              +str(minP)+"::"+str(maxP)+"::"+str(ipl0),
              3*n,0,n*maxP,false,ipl0), _minP(minP), _maxP(maxP), off(o),
         l(n*maxP/2) {
@@ -254,6 +258,106 @@ namespace Test { namespace Int { namespace Unary {
     }
   };
 
+  /// Space with three tasks whose total duration exceeds the integer limits
+  class LongTasks : public Gecode::Space {
+  public:
+    /// Start times
+    Gecode::IntVarArray s;
+    /// Post unary on three tasks of length 10^9 that must end by 2*10^9
+    explicit LongTasks(Gecode::IntPropLevel ipl)
+      : s(*this, 3, 0, 1000000000) {
+      Gecode::unary(*this, s,
+                    Gecode::IntArgs({1000000000, 1000000000, 1000000000}),
+                    ipl);
+    }
+    /// Constructor for cloning \a home
+    LongTasks(LongTasks& home) : Gecode::Space(home) {
+      s.update(*this, home.s);
+    }
+    /// Copy during cloning
+    virtual Gecode::Space* copy(void) {
+      return new LongTasks(*this);
+    }
+  };
+
+  /// %Test that overload detection sums durations without overflow
+  class LongTaskOverload : public Base {
+  public:
+    /// Create and register test
+    LongTaskOverload(void) : Base("Int::Unary::LongTaskOverload") {}
+    /// Run test
+    virtual bool run(void) {
+      for (Gecode::IntPropLevel ipl : {Gecode::IPL_BASIC, Gecode::IPL_ADVANCED}) {
+        LongTasks home(ipl);
+        if (home.status() != Gecode::SS_FAILED)
+          return false;
+      }
+      return true;
+    }
+  };
+
+  LongTaskOverload long_task_overload;
+
+  /**
+   * \brief Space with a task that cannot be last and an optional task
+   *
+   * Mandatory tasks a, b and c have durations 3, 4 and 5 and start times in
+   * [3,15], [8,15] and [7,15]; optional task d has duration 3 and start time
+   * in [3,15]. As b and c cannot both end before 16, a must precede one of
+   * them and start by 12. Tasks a and d have equal latest completion times
+   * and are posted in either order.
+   */
+  class TiedTasks : public Gecode::Space {
+  public:
+    /// Start times of a, b, c and d
+    Gecode::IntVarArray s;
+    /// Post the tasks with d before a if \a d_first
+    explicit TiedTasks(bool d_first) : s(*this, 4, 0, 15) {
+      using namespace Gecode;
+      rel(*this, s[0], IRT_GQ, 3);
+      rel(*this, s[1], IRT_GQ, 8);
+      rel(*this, s[2], IRT_GQ, 7);
+      rel(*this, s[3], IRT_GQ, 3);
+      BoolVar d(*this, 0, 1);
+      BoolVar one(*this, 1, 1);
+      if (d_first)
+        unary(*this, IntVarArgs({s[3], s[0], s[1], s[2]}),
+              IntArgs({3, 3, 4, 5}),
+              BoolVarArgs({d, one, one, one}), IPL_ADVANCED);
+      else
+        unary(*this, IntVarArgs({s[0], s[3], s[1], s[2]}),
+              IntArgs({3, 3, 4, 5}),
+              BoolVarArgs({one, d, one, one}), IPL_ADVANCED);
+    }
+    /// Constructor for cloning \a home
+    TiedTasks(TiedTasks& home) : Gecode::Space(home) {
+      s.update(*this, home.s);
+    }
+    /// Copy during cloning
+    virtual Gecode::Space* copy(void) {
+      return new TiedTasks(*this);
+    }
+  };
+
+  /// %Test that not-last pruning does not depend on the order of tied tasks
+  class TiedNotLast : public Base {
+  public:
+    /// Create and register test
+    TiedNotLast(void) : Base("Int::Unary::TiedNotLast") {}
+    /// Run test
+    virtual bool run(void) {
+      for (bool d_first : {false, true}) {
+        TiedTasks home(d_first);
+        if ((home.status() == Gecode::SS_FAILED) ||
+            (home.s[0].max() != 12))
+          return false;
+      }
+      return true;
+    }
+  };
+
+  TiedNotLast tied_not_last;
+
   /// Help class to create and register tests
   class Create {
   public:
@@ -268,61 +372,63 @@ namespace Test { namespace Int { namespace Unary {
       IntArgs p30({4,0,2,9,3,7,5,0});
 
       for (IntPropBasicAdvanced ipba; ipba(); ++ipba) {
-        (void) new ManFixPUnary(p1,0,ipba.ipl());
-        (void) new ManFixPUnary(p1,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p1,0,ipba.ipl());
-        (void) new OptFixPUnary(p1,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(4,0,2,0,ipba.ipl());
-        (void) new ManFlexUnary(4,0,2,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(4,1,3,0,ipba.ipl());
-        (void) new ManFlexUnary(4,1,3,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(4,0,2,0,ipba.ipl());
-        (void) new OptFlexUnary(4,0,2,Gecode::Int::Limits::min,ipba.ipl());
+        TestTags representative = ipba.ipl() == Gecode::IPL_ADVANCED
+          ? TestTags::standard() : TestTags::sweep();
+        (void) new ManFixPUnary(TestTags::sweep(),p1,0,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p1,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p1,0,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p1,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),4,0,2,0,ipba.ipl());
+        (void) new ManFlexUnary(representative,4,0,2,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),4,1,3,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),4,1,3,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),4,0,2,0,ipba.ipl());
+        (void) new OptFlexUnary(representative,4,0,2,Gecode::Int::Limits::min,ipba.ipl());
 
-        (void) new ManFixPUnary(p10,0,ipba.ipl());
-        (void) new ManFixPUnary(p10,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p10,0,ipba.ipl());
-        (void) new OptFixPUnary(p10,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(5,0,2,0,ipba.ipl());
-        (void) new ManFlexUnary(5,0,2,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(5,0,2,0,ipba.ipl());
-        (void) new OptFlexUnary(5,0,2,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p10,0,ipba.ipl());
+        (void) new ManFixPUnary(representative,p10,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p10,0,ipba.ipl());
+        (void) new OptFixPUnary(representative,p10,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),5,0,2,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),5,0,2,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),5,0,2,0,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),5,0,2,Gecode::Int::Limits::min,ipba.ipl());
 
-        (void) new ManFixPUnary(p2,0,ipba.ipl());
-        (void) new ManFixPUnary(p2,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p2,0,ipba.ipl());
-        (void) new OptFixPUnary(p2,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(4,3,5,0,ipba.ipl());
-        (void) new ManFlexUnary(4,3,5,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(4,3,5,0,ipba.ipl());
-        (void) new OptFlexUnary(4,3,5,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p2,0,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p2,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p2,0,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p2,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),4,3,5,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),4,3,5,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),4,3,5,0,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),4,3,5,Gecode::Int::Limits::min,ipba.ipl());
 
-        (void) new ManFixPUnary(p20,0,ipba.ipl());
-        (void) new ManFixPUnary(p20,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p20,0,ipba.ipl());
-        (void) new OptFixPUnary(p20,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(6,0,5,0,ipba.ipl());
-        (void) new ManFlexUnary(6,0,5,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(6,0,5,0,ipba.ipl());
-        (void) new OptFlexUnary(6,0,5,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p20,0,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p20,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p20,0,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p20,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),6,0,5,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),6,0,5,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),6,0,5,0,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),6,0,5,Gecode::Int::Limits::min,ipba.ipl());
 
-        (void) new ManFixPUnary(p3,0,ipba.ipl());
-        (void) new ManFixPUnary(p3,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p3,0,ipba.ipl());
-        (void) new OptFixPUnary(p3,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(6,2,7,0,ipba.ipl());
-        (void) new ManFlexUnary(6,2,7,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(6,2,7,0,ipba.ipl());
-        (void) new OptFlexUnary(6,2,7,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p3,0,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p3,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p3,0,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p3,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),6,2,7,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),6,2,7,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),6,2,7,0,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),6,2,7,Gecode::Int::Limits::min,ipba.ipl());
 
-        (void) new ManFixPUnary(p30,0,ipba.ipl());
-        (void) new ManFixPUnary(p30,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFixPUnary(p30,0,ipba.ipl());
-        (void) new OptFixPUnary(p30,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new ManFlexUnary(8,0,9,0,ipba.ipl());
-        (void) new ManFlexUnary(8,0,9,Gecode::Int::Limits::min,ipba.ipl());
-        (void) new OptFlexUnary(8,0,9,0,ipba.ipl());
-        (void) new OptFlexUnary(8,0,9,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p30,0,ipba.ipl());
+        (void) new ManFixPUnary(TestTags::sweep(),p30,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p30,0,ipba.ipl());
+        (void) new OptFixPUnary(TestTags::sweep(),p30,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),8,0,9,0,ipba.ipl());
+        (void) new ManFlexUnary(TestTags::sweep(),8,0,9,Gecode::Int::Limits::min,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),8,0,9,0,ipba.ipl());
+        (void) new OptFlexUnary(TestTags::sweep(),8,0,9,Gecode::Int::Limits::min,ipba.ipl());
       }
     }
   };

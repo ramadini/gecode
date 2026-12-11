@@ -97,18 +97,7 @@ AC_GECODE_RUNENVIRONMENT
 
 dnl determine which compiler we are using
 AC_CXX_COMPILER_VENDOR(ac_gecode_compiler_vendor)
-case $ac_gecode_compiler_vendor in
-gnu)
-  AC_CHECK_GCC_VERSION(4,2)
-  ;;
-intel)
-  ;;
-microsoft)
-  AC_CHECK_MSVC_VERSION(1800,2013)
-  ;;
-*)
-  ;;
-esac
+AC_GECODE_CXX17
 
 AC_GECODE_RESOURCE
 
@@ -292,6 +281,7 @@ dnl ------------------------------------------------------------------
 AC_GECODE_MPFR
 AC_GECODE_QT
 AC_GECODE_GIST
+AC_GECODE_EXPERIMENTAL
 AC_GECODE_CBS
 AC_GECODE_CPPROFILER
 AC_GECODE_FLEXBISON
@@ -358,6 +348,7 @@ AC_GECODE_ENABLE_MODULE(driver, yes,
 	[build script commandline driver library],
 	[enable_search="yes";
          enable_int="yes";
+         enable_instance="yes";
 	])
 
 AC_GECODE_ENABLE_MODULE(flatzinc, yes,
@@ -375,13 +366,23 @@ AC_GECODE_ENABLE_MODULE(driver, yes,
 	[build script commandline driver library],
 	[enable_search="yes";
          enable_int="yes";
+         enable_instance="yes";
 	])
 
 AC_GECODE_ENABLE_MODULE(examples, yes,
 	[build examples for the enabled variable types],
 	[enable_search="yes";
          enable_driver="yes";
+         enable_instance="yes";
          enable_minimodel="yes";
+	])
+
+AC_GECODE_ENABLE_MODULE(instance, yes,
+	[build instance reader library (needs --enable-int-vars)],
+	[if test "${enable_int_vars}" != "yes"; then
+	   AC_MSG_WARN([the instance reader needs int variables, not building it])
+	   enable_instance="no";
+	 fi
 	])
 
 AC_GECODE_ENABLE_MODULE(minimodel, yes,

@@ -63,7 +63,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ChannelSorted(const char* t)
-        : SetTest(t,1,ds_33,false,3) {}
+        : SetTest(TestTags::sweep(),t,1,ds_33,false,3) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         if (x.ints()[0]>=x.ints()[1] ||
@@ -102,8 +102,9 @@ namespace Test { namespace Set {
       int ssize, isize;
     public:
       /// Create and register test
-      ChannelInt(const char* t, const IntSet& d, int _ssize, int _isize)
-        : SetTest(t,_ssize,d,false,_isize), ssize(_ssize), isize(_isize) {}
+      ChannelInt(const char* t, const IntSet& d, int _ssize, int _isize,
+                 TestTags tags = TestTags::sweep())
+        : SetTest(tags,t,_ssize,d,false,_isize), ssize(_ssize), isize(_isize) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         for (int i=0; i<isize; i++) {
@@ -130,6 +131,9 @@ namespace Test { namespace Set {
 
     ChannelInt _channelint1("Channel::Int::1", d2, 2, 3);
     ChannelInt _channelint2("Channel::Int::2", d3, 3, 3);
+    /// A single set fixes every integer to 0 at posting
+    ChannelInt _channelint_single("Channel::Int::Single", d_12, 1, 2,
+                                  TestTags::standard());
 
     /// %Test for Boolean channel constraint
     class ChannelBool : public SetTest {
@@ -137,8 +141,9 @@ namespace Test { namespace Set {
       int isize;
     public:
       /// Create and register test
-      ChannelBool(const char* t, const IntSet& d, int _isize)
-        : SetTest(t,1,d,false,_isize), isize(_isize) {}
+      ChannelBool(TestTags tags, const char* t,
+                  const IntSet& d, int _isize)
+        : SetTest(tags,t,1,d,false,_isize), isize(_isize) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         for (int i=0; i<isize; i++) {
@@ -166,9 +171,9 @@ namespace Test { namespace Set {
       }
     };
 
-    ChannelBool _channelbool1("Channel::Bool::1", d2, 3);
-    ChannelBool _channelbool2("Channel::Bool::2", d3, 3);
-    ChannelBool _channelbool3("Channel::Bool::3", d4, 5);
+    ChannelBool _channelbool1(TestTags::standard(),"Channel::Bool::1", d2, 3);
+    ChannelBool _channelbool2(TestTags::sweep(),"Channel::Bool::2", d3, 3);
+    ChannelBool _channelbool3(TestTags::sweep(),"Channel::Bool::3", d4, 5);
 
     /// %Test for set channel constraint
     class ChannelSet : public SetTest {
@@ -177,7 +182,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ChannelSet(const char* t, const IntSet& d, int x0size, int x1size)
-        : SetTest(t,x0size+x1size,d,false), _x0size(x0size), _x1size(x1size) {}
+        : SetTest(TestTags::sweep(),t,x0size+x1size,d,false), _x0size(x0size), _x1size(x1size) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         for (int i=0; i<_x0size; i++) {

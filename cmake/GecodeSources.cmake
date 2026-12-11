@@ -48,7 +48,16 @@ set(GECODE_SEARCH_SOURCES
   gecode/search/seq/rbs.cpp
   gecode/search/stop.cpp
   gecode/search/tracer.cpp
+  gecode/search/worker-control.cpp
 )
+
+if(GECODE_ENABLE_EXPERIMENTAL)
+  list(APPEND GECODE_SEARCH_SOURCES
+    gecode/search/astar.cpp
+    gecode/search/cabs.cpp
+    gecode/search/par/frontier.cpp
+  )
+endif()
 
 set(GECODE_INT_SOURCES
   gecode/int/arithmetic.cpp
@@ -83,10 +92,12 @@ set(GECODE_INT_SOURCES
   gecode/int/exec/when.cpp
   gecode/int/extensional-regular.cpp
   gecode/int/extensional-tuple-set.cpp
+  gecode/int/open-var-list.cpp
   gecode/int/extensional/dfa.cpp
   gecode/int/extensional/tuple-set.cpp
   gecode/int/gcc.cpp
   gecode/int/int-set.cpp
+  gecode/int/inter-distance.cpp
   gecode/int/ldsb.cpp
   gecode/int/ldsb/sym-imp.cpp
   gecode/int/ldsb/sym-obj.cpp
@@ -95,6 +106,7 @@ set(GECODE_INT_SOURCES
   gecode/int/linear/bool-post.cpp
   gecode/int/linear/int-post.cpp
   gecode/int/member.cpp
+  gecode/int/min-distance.cpp
   gecode/int/no-overlap.cpp
   gecode/int/nvalues.cpp
   gecode/int/order.cpp
@@ -231,6 +243,14 @@ set(GECODE_MINIMODEL_SOURCES
   gecode/minimodel/set-rel.cpp
 )
 
+set(GECODE_INSTANCE_SOURCES
+  gecode/instance/data.cpp
+  gecode/instance/eval.cpp
+  gecode/instance/reader.cpp
+  gecode/instance/resolve.cpp
+  gecode/instance/spec.cpp
+)
+
 set(GECODE_DRIVER_SOURCES
   gecode/driver/options.cpp
   gecode/driver/script.cpp
@@ -264,7 +284,32 @@ set(GECODE_FLATZINC_SOURCES
   gecode/flatzinc/lexer.yy.cpp
   gecode/flatzinc/parser.tab.cpp
   gecode/flatzinc/registry.cpp
+  gecode/flatzinc/registry-scheduling.cpp
+  gecode/flatzinc/registry-set.cpp
+  gecode/flatzinc/registry-float.cpp
 )
+
+set(GECODE_TEST_CORE_SOURCES
+  test/test.cpp
+)
+
+set(GECODE_TEST_INT_SOURCES
+  test/int.cpp
+)
+
+set(GECODE_TEST_SET_SOURCES
+  test/set.cpp
+)
+
+set(GECODE_TEST_FLOAT_SOURCES
+  test/float.cpp
+)
+
+set(GECODE_TEST_MAIN_SOURCE test/test-main.cpp)
+set(GECODE_TEST_PUBLIC_RUNNER_SMOKE_SOURCE test/public-runner-smoke.cpp)
+set(GECODE_TEST_PUBLIC_INT_SMOKE_SOURCE test/public-int-smoke.cpp)
+set(GECODE_TEST_PUBLIC_SET_SMOKE_SOURCE test/public-set-smoke.cpp)
+set(GECODE_TEST_PUBLIC_FLOAT_SMOKE_SOURCE test/public-float-smoke.cpp)
 
 set(GECODE_TEST_SOURCES
   test/afc.cpp
@@ -313,6 +358,7 @@ set(GECODE_TEST_SOURCES
   test/flatzinc/eq20.cpp
   test/flatzinc/factory_planning_instance.cpp
   test/flatzinc/golomb.cpp
+  test/flatzinc/native-registry.cpp
   test/flatzinc/int_set_as_type1.cpp
   test/flatzinc/int_set_as_type2.cpp
   test/flatzinc/issue166.cpp
@@ -355,6 +401,7 @@ set(GECODE_TEST_SOURCES
   test/flatzinc/sat_cmp_reif.cpp
   test/flatzinc/sat_eq_reif.cpp
   test/flatzinc/shared_array_element.cpp
+  test/flatzinc/shared_value_arrays.cpp
   test/flatzinc/simple_sat.cpp
   test/flatzinc/singHoist2.cpp
   test/flatzinc/steiner_triples.cpp
@@ -398,7 +445,6 @@ set(GECODE_TEST_SOURCES
   test/float/transcendental.cpp
   test/float/trigonometric.cpp
   test/groups.cpp
-  test/int.cpp
   test/int/arithmetic.cpp
   test/int/basic.cpp
   test/int/bin-packing.cpp
@@ -414,8 +460,10 @@ set(GECODE_TEST_SOURCES
   test/int/exec.cpp
   test/int/extensional.cpp
   test/int/gcc.cpp
+  test/int/inter-distance.cpp
   test/int/linear.cpp
   test/int/member.cpp
+  test/int/min-distance.cpp
   test/int/mm-arithmetic.cpp
   test/int/mm-bool.cpp
   test/int/mm-count.cpp
@@ -424,12 +472,14 @@ set(GECODE_TEST_SOURCES
   test/int/no-overlap.cpp
   test/int/nvalues.cpp
   test/int/order.cpp
+  test/int/open-var-list.cpp
   test/int/precede.cpp
   test/int/rel.cpp
   test/int/sequence.cpp
   test/int/sorted.cpp
   test/int/unary.cpp
   test/int/unshare.cpp
+  test/instance.cpp
   test/ldsb.cpp
   test/nogoods.cpp
   test/region.cpp
@@ -466,10 +516,10 @@ set(GECODE_TEST_SOURCES
   test/string/replace.cpp
   test/string/substring.cpp
   test/string/var.cpp
-  test/test.cpp
 )
 
 set(GECODE_TEST_BLACKBOX_EXEC_SOURCE test/flatzinc/blackbox-exec.cpp)
 set(GECODE_TEST_BLACKBOX_DLL_SOURCE test/flatzinc/blackbox-dll.cpp)
 
 set(GECODE_FLATZINC_EXE_SOURCE tools/flatzinc/fzn-gecode.cpp)
+set(GECODE_INSTANCE_EXE_SOURCE tools/instance/gecode-instance.cpp)

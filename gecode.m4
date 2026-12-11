@@ -288,6 +288,43 @@ AC_DEFUN([AC_CXX_COMPILER_VENDOR],
      $1="$ac_cv_cxx_compiler_vendor"])dnl
 
 
+dnl Select a working C++17 mode while preserving a newer user-selected mode.
+AC_DEFUN([AC_GECODE_CXX17],
+  [AC_LANG_PUSH([C++])
+   AC_MSG_CHECKING([for C++17 support])
+   ac_gecode_cxx17_flags="-std=c++17"
+   case $ac_gecode_compiler_vendor:$gecode_host_os in
+     microsoft:*|intel:windows*)
+       CXXFLAGS="$CXXFLAGS -TP"
+       ac_gecode_cxx17_flags="-std:c++17"
+       ;;
+   esac
+   ac_gecode_cxx17_save_CXXFLAGS=$CXXFLAGS
+   ac_gecode_cxx17_supported=no
+   for ac_gecode_cxx17_mode in default cxx17; do
+     if test "$ac_gecode_cxx17_mode" = cxx17; then
+       CXXFLAGS="$ac_gecode_cxx17_save_CXXFLAGS $ac_gecode_cxx17_flags"
+     fi
+     AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#include <optional>
+#include <type_traits>
+#if defined(_MSVC_LANG)
+static_assert(_MSVC_LANG >= 201703L, "C++17 is required");
+#else
+static_assert(__cplusplus >= 201703L, "C++17 is required");
+#endif
+]], [[
+std::optional<int> value(17);
+if constexpr (std::is_same_v<decltype(value), std::optional<int>>)
+  return *value == 17 ? 0 : 1;
+]])], [ac_gecode_cxx17_supported=yes; break])
+   done
+   AC_MSG_RESULT([$ac_gecode_cxx17_supported])
+   if test "$ac_gecode_cxx17_supported" != yes; then
+     AC_MSG_ERROR([Gecode requires a C++17-capable compiler and standard library.])
+   fi
+   AC_LANG_POP([C++])])
+
 AC_DEFUN([AC_CHECK_GCC_VERSION],
     [
     AC_LANG_PUSH(C)
@@ -675,7 +712,6 @@ AC_DEFUN([AC_GECODE_GCC_GENERAL_SWITCHES],
   AC_GECODE_CHECK_COMPILERFLAG([-Wall])
   AC_GECODE_CHECK_COMPILERFLAG([-Wno-unknown-pragmas])
   AC_GECODE_CHECK_COMPILERFLAG([-pipe])
-  AC_GECODE_CHECK_COMPILERFLAG([-std=c++17])
 
   AC_GECODE_CHECK_CXXFLAG(-ggdb,
      AC_GECODE_ADD_TO_COMPILERFLAGS(-ggdb),
@@ -732,6 +768,7 @@ AC_DEFUN([AC_GECODE_GCC_GENERAL_SWITCHES],
   AC_SUBST(MM,         "minimodel")
   AC_SUBST(GIST,       "gist")
   AC_SUBST(FLATZINC,   "flatzinc")
+  AC_SUBST(INSTANCE,   "instance")
   AC_SUBST(DRIVER,     "driver")])
 
 
@@ -792,6 +829,7 @@ AC_DEFUN([AC_GECODE_NO_BUILDFLAGS],
    AC_SUBST(GECODE_BUILD_MINIMODEL_FLAG, "")
    AC_SUBST(GECODE_BUILD_GIST_FLAG, "")
    AC_SUBST(GECODE_BUILD_FLATZINC_FLAG, "")
+   AC_SUBST(GECODE_BUILD_INSTANCE_FLAG, "")
    AC_SUBST(GECODE_BUILD_DRIVER_FLAG, "")])
 
 AC_DEFUN([AC_GECODE_BUILDFLAGS],
@@ -805,6 +843,7 @@ AC_DEFUN([AC_GECODE_BUILDFLAGS],
    AC_SUBST(GECODE_BUILD_MINIMODEL_FLAG, "-DGECODE_BUILD_MINIMODEL")
    AC_SUBST(GECODE_BUILD_GIST_FLAG, "-DGECODE_BUILD_GIST")
    AC_SUBST(GECODE_BUILD_FLATZINC_FLAG, "-DGECODE_BUILD_FLATZINC")
+   AC_SUBST(GECODE_BUILD_INSTANCE_FLAG, "-DGECODE_BUILD_INSTANCE")
    AC_SUBST(GECODE_BUILD_DRIVER_FLAG, "-DGECODE_BUILD_DRIVER")])
 
 
@@ -935,6 +974,7 @@ AC_DEFUN([AC_GECODE_MSVC_SWITCHES],
   AC_SUBST(MM,         "Minimodel")
   AC_SUBST(GIST,       "Gist")
   AC_SUBST(FLATZINC,   "FlatZinc")
+  AC_SUBST(INSTANCE,   "Instance")
   AC_SUBST(DRIVER,     "Driver")])
 
 dnl Macro:
@@ -1383,6 +1423,31 @@ AC_DEFUN([AC_GECODE_GIST],
   else
     AC_MSG_RESULT(no)
   fi
+])
+
+dnl
+dnl Macro:
+dnl   AC_GECODE_EXPERIMENTAL
+dnl
+dnl Description:
+dnl   Produces the configure switch --enable-experimental
+dnl   for compiling experimental preview APIs.
+dnl
+dnl Authors:
+dnl   Mikael Zayenz Lagerkvist <lagerkvist@gecode.dev>
+AC_DEFUN([AC_GECODE_EXPERIMENTAL],
+  [
+  AC_ARG_ENABLE([experimental],
+    AS_HELP_STRING([--enable-experimental],
+      [build experimental preview APIs @<:@default=no@:>@]),
+    [], [enable_experimental=no])
+  AC_MSG_CHECKING(whether to build experimental preview APIs)
+  AS_CASE([$enable_experimental],
+    [yes], [AC_DEFINE([GECODE_HAS_EXPERIMENTAL],[],[Whether experimental preview APIs are available])],
+    [no], [],
+    [AC_MSG_ERROR([--enable-experimental accepts only yes or no])])
+  AC_MSG_RESULT([$enable_experimental])
+  AC_SUBST([enable_experimental])
 ])
 
 dnl

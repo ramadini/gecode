@@ -37,10 +37,18 @@
 
 #include <gecode/minimodel.hh>
 #include <gecode/search.hh>
+#include <gecode/search/worker-control.hh>
 
 #include "test/test.hh"
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <limits>
+#include <memory>
+#include <thread>
 #include <type_traits>
+#include <vector>
 
 static_assert(std::is_copy_constructible<Gecode::NoGoods>::value,
               "NoGoods must remain copy constructible");
@@ -62,6 +70,12 @@ static_assert(std::is_copy_constructible<Gecode::Search::RestartStop>::value,
               "RestartStop must remain copy constructible");
 static_assert(std::is_copy_assignable<Gecode::Search::RestartStop>::value,
               "RestartStop must remain copy assignable");
+static_assert(
+  std::is_copy_constructible<Gecode::Search::WorkerControl>::value,
+  "WorkerControl must remain copy constructible");
+static_assert(
+  std::is_copy_assignable<Gecode::Search::WorkerControl>::value,
+  "WorkerControl must remain copy assignable");
 
 namespace Test {
 
@@ -70,6 +84,281 @@ namespace Test {
 
     using namespace Gecode;
     using namespace Gecode::Int;
+
+#ifdef GECODE_HAS_EXPERIMENTAL
+    /// Explicit finite tree with prefix costs, admissible bounds, and ranks
+    class TreeSpace : public Space {
+    public:
+      /// Tree node
+      struct Node {
+        int cost, bound, rank, best;
+        std::vector<int> children;
+      };
+      typedef std::vector<Node> Graph;
+      std::shared_ptr<const Graph> graph;
+      bool maximize;
+      int vertex, ceiling;
+      /// Brancher choosing a child of the current node
+      class Decisions : public Brancher {
+        class Decision : public Choice {
+        public:
+          int vertex;
+          Decision(const Brancher& b, int v, unsigned int n)
+            : Choice(b,n), vertex(v) {}
+          void archive(Archive& e) const override {
+            Choice::archive(e); e << vertex << alternatives();
+          }
+        };
+      public:
+        Decisions(Home home) : Brancher(home) {}
+        Decisions(Space& home, Decisions& b) : Brancher(home,b) {}
+        bool status(const Space& s) const override {
+          return !static_cast<const TreeSpace&>(s).node().children.empty();
+        }
+        const Choice* choice(Space& s) override {
+          const TreeSpace& t = static_cast<const TreeSpace&>(s);
+          return new Decision(*this,t.vertex,
+            static_cast<unsigned int>(t.node().children.size()));
+        }
+        const Choice* choice(const Space&, Archive& e) override {
+          int v; unsigned int n; e >> v >> n;
+          return new Decision(*this,v,n);
+        }
+        ExecStatus commit(Space& s, const Choice& c, unsigned int a) override {
+          TreeSpace& t = static_cast<TreeSpace&>(s);
+          t.vertex = (*t.graph)[static_cast<const Decision&>(c).vertex].children[a];
+          return t.node().cost >= t.ceiling ? ES_FAILED : ES_OK;
+        }
+        Actor* copy(Space& home) override {
+          return new (home) Decisions(home,*this);
+        }
+        size_t dispose(Space& home) override {
+          (void) Brancher::dispose(home);
+          return sizeof(*this);
+        }
+      };
+      TreeSpace(std::shared_ptr<const Graph> g, bool max)
+        : graph(g), maximize(max), vertex(0),
+          ceiling(std::numeric_limits<int>::max()) {
+        (void) new (*this) Decisions(*this);
+      }
+      TreeSpace(TreeSpace& s)
+        : Space(s), graph(s.graph), maximize(s.maximize), vertex(s.vertex),
+          ceiling(s.ceiling) {}
+      Space* copy(void) override { return new TreeSpace(*this); }
+      bool master(const MetaInfo&) override { return true; }
+      const Node& node(void) const { return (*graph)[vertex]; }
+      void constrain(const Space& s) override {
+        ceiling = static_cast<const TreeSpace&>(s).node().cost;
+        if (node().cost >= ceiling) fail();
+      }
+      /// Guidance minimizing cost, or maximizing negated cost
+      static Gecode::Search::HeuristicGuidance
+      guidance(bool max, bool ranked, bool dominance, bool keyed) {
+        using Gecode::Search::HeuristicGuidance;
+        HeuristicGuidance g(max ? HeuristicGuidance::MAXIMIZE :
+                                  HeuristicGuidance::MINIMIZE,
+          [](const Space& s) -> std::int64_t {
+            const TreeSpace& t = static_cast<const TreeSpace&>(s);
+            return t.maximize ? -t.node().bound : t.node().bound;
+          });
+        if (ranked)
+          g.rank = [](const Space& s) -> std::int64_t {
+            return static_cast<const TreeSpace&>(s).node().rank;
+          };
+        if (dominance)
+          g.dominates = [](const Space& a, const Space& b) {
+            return static_cast<const TreeSpace&>(a).node().best <=
+              static_cast<const TreeSpace&>(b).node().best;
+          };
+        if (keyed)
+          g.dominance_key = [](const Space& s) -> std::size_t {
+            return static_cast<std::size_t>
+              (static_cast<const TreeSpace&>(s).node().best % 3);
+          };
+        return g;
+      }
+      /// Return a random tree where all nodes above depth \a d branch
+      static std::shared_ptr<const Graph>
+      random(Gecode::Support::RandomGenerator& r, int d=1) {
+        Graph g;
+        g.push_back({0,0,0,0,{}});
+        grow(g,0,0,d,r);
+        return std::make_shared<const Graph>(std::move(g));
+      }
+    private:
+      static void grow(Graph& g, int v, int depth, int d,
+                       Gecode::Support::RandomGenerator& r) {
+        if ((depth < d) || ((depth < 5) && (r(4U) != 0U))) {
+          unsigned int n = (depth < d ? 2U : 1U) + r(3U);
+          for (unsigned int i=0; i<n; i++) {
+            int c = static_cast<int>(g.size());
+            g.push_back({g[v].cost+static_cast<int>(r(5U)),0,
+                         static_cast<int>(r(10U)),0,{}});
+            g[v].children.push_back(c);
+            grow(g,c,depth+1,d,r);
+          }
+        }
+        if (g[v].children.empty()) {
+          g[v].best = g[v].bound = g[v].cost;
+        } else {
+          g[v].best = std::numeric_limits<int>::max();
+          for (int c : g[v].children)
+            g[v].best = std::min(g[v].best,g[c].best);
+          g[v].bound = g[v].cost +
+            static_cast<int>(r(static_cast<unsigned int>(g[v].best-g[v].cost+1)));
+        }
+      }
+    };
+
+    /// Stop object raising its node limit on each stop
+    class Increasing : public Gecode::Search::Stop {
+      unsigned long long int limit, step;
+    public:
+      unsigned int stops;
+      Increasing(unsigned long long int s) : limit(s), step(s), stops(0) {}
+      bool stop(const Gecode::Search::Statistics& s,
+                const Gecode::Search::Options&) override {
+        if (s.node <= limit)
+          return false;
+        limit += step;
+        stops++;
+        return true;
+      }
+    };
+
+    /// Check that improving solutions reach the optimum unless search stops
+    template<class Engine>
+    static bool improving(Engine& e, const TreeSpace& root,
+                          const Increasing* stop=nullptr) {
+      int last = std::numeric_limits<int>::max();
+      unsigned int stops = 0;
+      while (true) {
+        if (TreeSpace* s = e.next()) {
+          int cost = s->node().cost;
+          delete s;
+          if (cost >= last)
+            return false;
+          last = cost;
+        } else if ((stop != nullptr) && (stop->stops != stops)) {
+          // Resume after the stop object stopped search
+          stops = stop->stops;
+        } else {
+          break;
+        }
+      }
+      return e.stopped() || (last == (*root.graph)[0].best);
+    }
+
+    /// Heuristic search engines on random trees
+    template<template<class> class E>
+    class Heuristic : public Base {
+    public:
+      Heuristic(const std::string& name)
+        : Base("Search::"+name,TestTags::check()) {}
+      bool run(void) override {
+        for (bool max : {false,true})
+          for (bool ranked : {false,true})
+            for (bool dominance : {false,true})
+              for (unsigned int threads : {1U,2U,4U})
+                for (unsigned int step : {0U,1U,7U}) {
+#ifndef GECODE_HAS_THREADS
+                  if (threads > 1U) continue;
+#endif
+                  TreeSpace root(TreeSpace::random(_rand),max);
+                  Gecode::Search::HeuristicGuidance g =
+                    TreeSpace::guidance(max,ranked,dominance,_rand(2U) == 0U);
+                  Increasing stop(step);
+                  Gecode::Search::Options o;
+                  o.threads = threads;
+                  o.guidance = &g;
+                  if (step > 0U)
+                    o.stop = &stop;
+                  if (_rand(3U) == 0U)
+                    o.max_width = 1UL << _rand(3U);
+                  E<TreeSpace> e(&root,o);
+                  if (!improving(e,root,step > 0U ? &stop : nullptr))
+                    return false;
+                  if ((o.max_width == 0UL) && e.stopped())
+                    return false;
+                }
+        return true;
+      }
+    };
+
+    Heuristic<Gecode::AStar> astar_test("AStar");
+    Heuristic<Gecode::CABS> cabs_test("CABS");
+
+    /// Portfolio of BAB, A*, and CABS assets
+    class HeuristicPortfolio : public Base {
+      /// Stop object that never stops but takes some time
+      class Slow : public Gecode::Search::Stop {
+      public:
+        bool stop(const Gecode::Search::Statistics&,
+                  const Gecode::Search::Options&) override {
+          std::this_thread::sleep_for(std::chrono::microseconds(200));
+          return false;
+        }
+      };
+    public:
+      HeuristicPortfolio(void)
+        : Base("Search::Heuristic::Portfolio",TestTags::check()) {}
+      bool run(void) override {
+        TreeSpace root(TreeSpace::random(_rand),false);
+        Gecode::Search::HeuristicGuidance g =
+          TreeSpace::guidance(false,true,false,false);
+        Gecode::Search::Options a;
+        a.threads = 1;
+        a.guidance = &g;
+        SEBs assets({bab<TreeSpace>(a),astar<TreeSpace>(a),
+                     cabs<TreeSpace>(a)});
+        Gecode::Search::Options o;
+#ifdef GECODE_HAS_THREADS
+        o.threads = 3;
+#endif
+        PBS<TreeSpace,BAB> e(&root,assets,o);
+        if (!improving(e,root))
+          return false;
+        // A CABS asset stopping at its width limit must not stop the others
+        return limited(1) && limited(2);
+      }
+      /// Run width-limited CABS and BAB on a tree where CABS stops early
+      static bool limited(unsigned int threads) {
+#ifndef GECODE_HAS_THREADS
+        if (threads > 1U)
+          return true;
+#endif
+        // CABS with width one follows the preferred branch to cost 5
+        TreeSpace::Graph g = {
+          {0,0,0,1,{1,2}}, {0,0,0,5,{3}}, {0,0,1,1,{4}},
+          {5,5,0,5,{}}, {1,1,0,1,{}}
+        };
+        TreeSpace root(std::make_shared<const TreeSpace::Graph>(g),false);
+        Gecode::Search::HeuristicGuidance h =
+          TreeSpace::guidance(false,true,false,false);
+        Gecode::Search::Options c;
+        c.threads = 1;
+        c.guidance = &h;
+        c.max_width = 1;
+        // Slow down BAB so that CABS stops first
+        Slow slow;
+        Gecode::Search::Options b;
+        b.threads = 1;
+        b.stop = &slow;
+        SEBs assets({cabs<TreeSpace>(c),bab<TreeSpace>(b)});
+        Gecode::Search::Options o;
+        o.threads = threads;
+        PBS<TreeSpace,BAB> e(&root,assets,o);
+        int last = std::numeric_limits<int>::max();
+        while (TreeSpace* s = e.next()) {
+          last = s->node().cost;
+          delete s;
+        }
+        return (last == 1) && e.stopped();
+      }
+    } heuristic_portfolio;
+#endif
+
 
     /// Values for selecting branchers
     enum HowToBranch {
@@ -374,12 +663,484 @@ namespace Test {
         return "";
       }
       /// Initialize test
+      Test(TestTags tags, const std::string& s,
+           HowToBranch _htb1, HowToBranch _htb2, HowToBranch _htb3,
+           HowToConstrain _htc=HTC_NONE)
+        : Base("Search::"+s,tags),
+          htb1(_htb1), htb2(_htb2), htb3(_htb3), htc(_htc) {}
+      /// Initialize a normal test
       Test(const std::string& s,
            HowToBranch _htb1, HowToBranch _htb2, HowToBranch _htb3,
            HowToConstrain _htc=HTC_NONE)
-        : Base("Search::"+s),
-          htb1(_htb1), htb2(_htb2), htb3(_htb3), htc(_htc) {}
+        : Test(TestTags::standard(),s,_htb1,_htb2,_htb3,_htc) {}
     };
+
+    /// Return the effective leaf capacity for this build
+    static unsigned int
+    worker_capacity(unsigned int threads) {
+#ifdef GECODE_HAS_THREADS
+      return threads;
+#else
+      (void) threads;
+      return 1U;
+#endif
+    }
+
+    /// Track seeds and engine clones through nested construction failures
+    class PortfolioSeed : public SolveImmediate {
+      int& live;
+    public:
+      PortfolioSeed(int& count)
+        : SolveImmediate(HTB_NONE,HTB_NONE,HTB_NONE), live(count) { ++live; }
+      PortfolioSeed(PortfolioSeed& s) : SolveImmediate(s), live(s.live) {
+        ++live;
+      }
+      Space* copy(void) override { return new PortfolioSeed(*this); }
+      ~PortfolioSeed(void) override { --live; }
+    };
+
+    template<class T>
+    using RestartPortfolio = Gecode::PBS<T,Gecode::RBS>;
+
+    /// Nested failures must preserve the exception and dispose owned spaces
+    class PBSConstructionFailure : public Base {
+      bool worker_control_failure(unsigned int threads, bool clone,
+                                  bool restart, bool in_use) {
+        Gecode::Search::WorkerControl control(in_use ? 1U :
+                                              worker_capacity(threads)+1U);
+        SolveImmediate binding_root(HTB_NONE,HTB_NONE,HTB_NONE);
+        std::unique_ptr<Gecode::DFS<SolveImmediate>> binding;
+        if (in_use) {
+          Gecode::Search::Options bound;
+          bound.worker_control = control;
+          binding.reset(new Gecode::DFS<SolveImmediate>(&binding_root,bound));
+        }
+        int live = 0;
+        std::unique_ptr<PortfolioSeed> root(new PortfolioSeed(live));
+        PortfolioSeed* seed = root.get();
+        if (!clone)
+          root.release();
+        Gecode::Search::Options o;
+        o.assets = 1;
+        o.threads = threads;
+        o.clone = clone;
+        o.worker_control = control;
+        std::unique_ptr<Gecode::Search::Cutoff>
+          cutoff(Gecode::Search::Cutoff::constant(10));
+        o.cutoff = cutoff.get();
+        bool caught = false;
+        try {
+          if (restart) {
+            Gecode::RBS<PortfolioSeed> engine(seed,o);
+            cutoff.release();
+          } else {
+            Gecode::PBS<PortfolioSeed> engine(seed,o);
+          }
+        } catch (const Gecode::Search::WorkerControlInUse&) {
+          caught = in_use;
+        } catch (const Gecode::Search::InvalidWorkerRequest&) {
+          caught = !in_use;
+        }
+        return caught && (live == (clone ? 1 : 0));
+      }
+    public:
+      PBSConstructionFailure(void) : Base("Search::PBS::ConstructionFailure", TestTags::check()) {}
+      bool run(void) override {
+        for (unsigned int threads : {1U,4U})
+          for (bool clone : {false,true})
+            for (int failing : {-1,0,1}) {
+              int live = 0;
+              std::unique_ptr<PortfolioSeed> root(new PortfolioSeed(live));
+              PortfolioSeed* seed = root.get();
+              if (!clone)
+                root.release();
+              Gecode::Search::Options o;
+              o.assets = 2;
+              o.threads = threads;
+              o.clone = clone;
+              bool caught = false;
+              try {
+                if (failing == -1) {
+                  Gecode::PBS<PortfolioSeed,RestartPortfolio> engine(seed,o);
+                } else {
+                  Gecode::SEBs sebs(2);
+                  sebs[failing] = Gecode::pbs<PortfolioSeed,Gecode::RBS>(o);
+                  sebs[1-failing] = Gecode::dfs<PortfolioSeed>();
+                  Gecode::PBS<PortfolioSeed> engine(seed,sebs,o);
+                }
+              } catch (const Gecode::Search::UninitializedCutoff&) {
+                caught = true;
+              }
+              if (!caught || (live != (clone ? 1 : 0)))
+                return false;
+            }
+        for (unsigned int threads : {1U,4U})
+          for (bool clone : {false,true})
+            for (bool restart : {false,true})
+              for (bool in_use : {false,true})
+                if (!worker_control_failure(threads,clone,restart,in_use))
+                  return false;
+        return true;
+      }
+    };
+
+    PBSConstructionFailure pbs_construction_failure;
+
+    /// Pause before search or after its first node, then resume enumeration
+    class WorkerControlSequentialPause : public Base {
+      class Pause : public Gecode::Search::Stop {
+        Gecode::Search::WorkerControl control;
+        unsigned int node;
+        std::atomic<bool> paused;
+      public:
+        std::promise<void> reached;
+        Pause(const Gecode::Search::WorkerControl& c, unsigned int n)
+          : control(c), node(n), paused(false) {}
+        bool stop(const Gecode::Search::Statistics& s,
+                  const Gecode::Search::Options&) override {
+          if ((s.node >= node) && !paused.exchange(true)) {
+            control.request(0U);
+            reached.set_value();
+          }
+          return false;
+        }
+      };
+      template<template<class> class E>
+      bool check(unsigned int node, unsigned int threads) {
+        Gecode::Search::WorkerControl control(node == 0U ? 0U : threads);
+        Pause pause(control,node);
+        Gecode::Search::Options o;
+        o.threads = threads;
+        o.worker_control = control;
+        o.stop = &pause;
+        HasSolutions root(HTB_BINARY,HTB_BINARY,HTB_BINARY);
+        E<HasSolutions> engine(&root,o);
+        auto result = std::async(std::launch::async,[&] { return engine.next(); });
+        auto reached = pause.reached.get_future();
+        reached.wait();
+        bool ok = result.wait_for(std::chrono::milliseconds(20)) ==
+          std::future_status::timeout;
+        control.request(1U);
+        int solutions = 0;
+        if (HasSolutions* solution = result.get()) {
+          ++solutions;
+          delete solution;
+        }
+        // Alternate expansion and shrinking at solution boundaries. This
+        // exercises each request while preserving complete enumeration.
+        while (true) {
+          control.request((solutions % 2) ? threads : 1U);
+          HasSolutions* solution = engine.next();
+          if (!solution)
+            break;
+          ++solutions;
+          delete solution;
+        }
+        return ok && !engine.stopped() && (solutions == root.solutions());
+      }
+#ifdef GECODE_HAS_EXPERIMENTAL
+      template<template<class> class E>
+      bool heuristic(unsigned int node, unsigned int threads) {
+        Gecode::Search::WorkerControl control(node == 0U ? 0U : 1U);
+        Pause pause(control,node);
+        TreeSpace root(TreeSpace::random(_rand,4),false);
+        Gecode::Search::HeuristicGuidance g =
+          TreeSpace::guidance(false,true,false,false);
+        Gecode::Search::Options o;
+        o.threads = threads;
+        o.worker_control = control;
+        o.stop = &pause;
+        o.guidance = &g;
+        E<TreeSpace> engine(&root,o);
+        int last = std::numeric_limits<int>::max();
+        auto consume = [&] {
+          while (TreeSpace* s = engine.next()) {
+            last = s->node().cost;
+            delete s;
+          }
+        };
+        auto result = std::async(std::launch::async,consume);
+        pause.reached.get_future().wait();
+        bool ok = result.wait_for(std::chrono::milliseconds(20)) ==
+          std::future_status::timeout;
+        control.request(threads);
+        result.get();
+        return ok && !engine.stopped() && (last == (*root.graph)[0].best);
+      }
+#endif
+
+    public:
+      WorkerControlSequentialPause(void)
+        : Base("Search::WorkerControl::SequentialPause", TestTags::check()) {}
+      bool run(void) override {
+#ifdef GECODE_HAS_THREADS
+#ifdef GECODE_HAS_EXPERIMENTAL
+        for (unsigned int node : {0U,1U})
+          for (unsigned int threads : {1U,4U})
+            if (!heuristic<Gecode::AStar>(node,threads) ||
+                !heuristic<Gecode::CABS>(node,threads))
+              return false;
+#endif
+        for (unsigned int threads : {1U,4U})
+          if (!check<Gecode::DFS>(0U,threads) ||
+              !check<Gecode::DFS>(1U,threads) ||
+              !check<Gecode::BAB>(0U,threads) ||
+              !check<Gecode::BAB>(1U,threads))
+            return false;
+        return true;
+#else
+        return true;
+#endif
+      }
+    };
+
+    WorkerControlSequentialPause worker_control_sequential_pause;
+
+    /// Requests from other threads while workers search must not lose results
+    class WorkerControlConcurrentResize : public Base {
+    private:
+      /// Drain \a engine while one thread per control resizes it randomly
+      template<class Engine>
+      bool drain(Engine& engine,
+                 std::vector<Gecode::Search::WorkerControl> controls,
+                 unsigned int capacity, int& solutions, bool& best) {
+        std::atomic<bool> done(false);
+        std::vector<std::thread> resizers;
+        for (Gecode::Search::WorkerControl& control : controls)
+          resizers.emplace_back([&done,&control,capacity,seed=_rand.next()] {
+            Gecode::Support::RandomGenerator rand(seed);
+            while (!done.load(std::memory_order_acquire)) {
+              control.request(rand(capacity+1U));
+              std::this_thread::yield();
+            }
+          });
+        HasSolutions* last = nullptr;
+        solutions = 0;
+        while (HasSolutions* s = engine.next()) {
+          ++solutions;
+          delete last;
+          last = s;
+        }
+        done.store(true,std::memory_order_release);
+        for (std::thread& resizer : resizers)
+          resizer.join();
+        best = (last != nullptr) && last->best();
+        delete last;
+        return !engine.stopped();
+      }
+    public:
+      WorkerControlConcurrentResize(void)
+        : Base("Search::WorkerControl::ConcurrentResize", TestTags::check()) {}
+      bool run(void) override {
+#ifdef GECODE_HAS_THREADS
+        using Gecode::Search::WorkerControl;
+        const unsigned int threads = 4U;
+        int n;
+        bool best;
+        {
+          HasSolutions root(HTB_BINARY,HTB_BINARY,HTB_BINARY);
+          WorkerControl control(threads);
+          Gecode::Search::Options o;
+          o.threads = threads;
+          o.worker_control = control;
+          Gecode::DFS<HasSolutions> dfs(&root,o);
+          if (!drain(dfs,{control},threads,n,best) || (n != root.solutions()))
+            return false;
+        }
+        {
+          HasSolutions root(HTB_BINARY,HTB_BINARY,HTB_BINARY,HTC_LEX_LE);
+          WorkerControl control(threads);
+          Gecode::Search::Options o;
+          o.threads = threads;
+          o.worker_control = control;
+          Gecode::BAB<HasSolutions> bab(&root,o);
+          if (!drain(bab,{control},threads,n,best) || !best)
+            return false;
+        }
+        {
+          // Restarts rebuild the leaf engine under the same control.
+          HasSolutions root(HTB_BINARY,HTB_BINARY,HTB_BINARY,HTC_LEX_LE);
+          WorkerControl control(threads);
+          Gecode::Search::Options o;
+          o.threads = threads;
+          o.worker_control = control;
+          o.cutoff = Gecode::Search::Cutoff::geometric(1,2);
+          Gecode::RBS<HasSolutions,Gecode::BAB> rbs(&root,o);
+          if (!drain(rbs,{control},threads,n,best) || !best ||
+              (rbs.statistics().restart == 0))
+            return false;
+        }
+        {
+          HasSolutions root(HTB_BINARY,HTB_BINARY,HTB_BINARY,HTC_LEX_LE);
+          WorkerControl controls[2] = {WorkerControl(threads),
+                                       WorkerControl(threads)};
+          Gecode::SEBs sebs(2);
+          for (int i=0; i<2; i++) {
+            Gecode::Search::Options leaf;
+            leaf.threads = threads;
+            leaf.worker_control = controls[i];
+            sebs[i] = Gecode::bab<HasSolutions>(leaf);
+          }
+          Gecode::Search::Options o;
+          o.threads = 2.0;
+          Gecode::PBS<HasSolutions,Gecode::BAB> pbs(&root,sebs,o);
+          if (!drain(pbs,{controls[0],controls[1]},threads,n,best) || !best)
+            return false;
+        }
+#endif
+        return true;
+      }
+    };
+
+    WorkerControlConcurrentResize worker_control_concurrent_resize;
+
+    /// Focused API and binding checks not covered by randomized search
+    class WorkerControlAPI : public Base {
+    private:
+      template<class Exception, class Function>
+      static bool throws(Function function) {
+        try {
+          function();
+        } catch (const Exception&) {
+          return true;
+        } catch (...) {
+        }
+        return false;
+      }
+    public:
+      WorkerControlAPI(void) : Base("Search::WorkerControl::API", TestTags::check()) {}
+      bool run(void) override {
+        using Gecode::Search::WorkerControl;
+        WorkerControl empty;
+        bool ok = !empty.engaged() && (empty.requested() == 0U) &&
+          (empty.capacity() == 0U) &&
+          throws<Gecode::Search::UninitializedWorkerControl>(
+            [&] { empty.request(1U); });
+
+        const unsigned int capacity = worker_capacity(2U);
+        WorkerControl control(0U);
+        WorkerControl copy(control);
+        Gecode::Search::WorkerControlAccess::prepare_reuse(control);
+        ok = ok && copy.engaged() && (copy.requested() == 0U);
+
+        Gecode::Search::Options o;
+        o.threads = 2.0;
+        o.worker_control = control;
+        SolveImmediate* root =
+          new SolveImmediate(HTB_NONE,HTB_NONE,HTB_NONE);
+#ifndef GECODE_HAS_THREADS
+        ok = ok && throws<Gecode::Search::InvalidWorkerRequest>(
+          [&] { Gecode::DFS<SolveImmediate> engine(root,o); });
+        control.request(1U);
+        ok = ok && throws<Gecode::Search::InvalidWorkerRequest>(
+          [&] { control.request(0U); });
+#endif
+        {
+          Gecode::DFS<SolveImmediate> engine(root,o);
+          delete root;
+          root = nullptr;
+          ok = ok && (control.capacity() == capacity);
+          ok = ok && throws<Gecode::Search::WorkerControlInUse>([&] {
+            Gecode::Search::WorkerControlAccess::prepare_reuse(control);
+          });
+          control.request(1U);
+          ok = ok && (copy.requested() == 1U) &&
+            throws<Gecode::Search::InvalidWorkerRequest>(
+              [&] { control.request(capacity+1U); });
+          delete engine.next();
+        }
+        root = new SolveImmediate(HTB_NONE,HTB_NONE,HTB_NONE);
+        ok = ok && throws<Gecode::Search::WorkerControlInUse>(
+          [&] { Gecode::DFS<SolveImmediate> engine(root,o); });
+        delete root;
+        Gecode::Search::WorkerControlAccess::prepare_reuse(control);
+        Gecode::Search::WorkerControlAccess::prepare_reuse(copy);
+#ifdef GECODE_HAS_THREADS
+        copy.request(0U);
+        ok = ok && (control.requested() == 0U);
+#endif
+        ok = ok && (control.capacity() == capacity) &&
+          throws<Gecode::Search::InvalidWorkerRequest>([&] {
+            Gecode::Search::WorkerControlAccess::attach(control,capacity+1U);
+          });
+        root = new SolveImmediate(HTB_NONE,HTB_NONE,HTB_NONE);
+        {
+          Gecode::DFS<SolveImmediate> engine(root,o);
+          delete root;
+          copy.request(1U);
+          delete engine.next();
+        }
+        return ok;
+      }
+    };
+
+    WorkerControlAPI worker_control_api;
+
+    /// A paused PBS asset must not hold the portfolio round open
+    class WorkerControlPBSPause : public Base {
+    public:
+      WorkerControlPBSPause(void)
+        : Base("Search::WorkerControl::PBS::Pause", TestTags::check()) {}
+      bool run(void) override {
+        bool ok = true;
+        // A sequential portfolio must reject assets that could block its round.
+        for (unsigned int requested : {0U,1U}) {
+          Gecode::Search::Options leaf;
+          leaf.worker_control = Gecode::Search::WorkerControl(requested);
+          Gecode::SEBs sebs(2);
+          sebs[0] = Gecode::dfs<SolveImmediate>(leaf);
+          sebs[1] = Gecode::dfs<SolveImmediate>();
+          SolveImmediate root(HTB_NONE,HTB_NONE,HTB_NONE);
+          Gecode::Search::Options o;
+          o.threads = 1.0;
+          bool rejected = false;
+          try {
+            Gecode::PBS<SolveImmediate> pbs(&root,sebs,o);
+          } catch (const Gecode::Search::WorkerControlInUse&) {
+            rejected = true;
+            delete sebs[0];
+            delete sebs[1];
+          }
+          ok = ok && rejected;
+        }
+#ifdef GECODE_HAS_THREADS
+        for (unsigned int threads : {1U,2U})
+          for (bool restart : {false,true}) {
+            Gecode::Search::WorkerControl paused(0U);
+            Gecode::Search::Options paused_options;
+            paused_options.threads = threads;
+            paused_options.worker_control = paused;
+
+            Gecode::Search::Options active_options;
+            active_options.threads = 2.0;
+
+            Gecode::SEBs sebs(2);
+            if (restart) {
+              paused_options.cutoff = Gecode::Search::Cutoff::constant(1000);
+              sebs[0] = Gecode::rbs<SolveImmediate,Gecode::DFS>(paused_options);
+            } else {
+              sebs[0] = Gecode::dfs<SolveImmediate>(paused_options);
+            }
+            sebs[1] = Gecode::dfs<SolveImmediate>(active_options);
+
+            Gecode::Search::Options portfolio_options;
+            portfolio_options.threads = 2.0;
+            SolveImmediate* root =
+              new SolveImmediate(HTB_NONE,HTB_NONE,HTB_NONE);
+            Gecode::PBS<SolveImmediate,Gecode::DFS>
+              pbs(root,sebs,portfolio_options);
+            delete root;
+
+            SolveImmediate* solution = pbs.next();
+            ok = ok && (solution != nullptr) && (paused.requested() == 0U);
+            delete solution;
+          }
+#endif
+        return ok;
+      }
+    };
+
+    WorkerControlPBSPause worker_control_pbs_pause;
 
     /// %Test for depth-first search
     template<class Model>
@@ -393,9 +1154,10 @@ namespace Test {
       unsigned int t;
     public:
       /// Initialize test
-      DFS(HowToBranch htb1, HowToBranch htb2, HowToBranch htb3,
+      DFS(TestTags tags,
+          HowToBranch htb1, HowToBranch htb2, HowToBranch htb3,
           unsigned int c_d0, unsigned int a_d0, unsigned int t0)
-        : Test("DFS::"+Model::name()+"::"+
+        : Test(tags,"DFS::"+Model::name()+"::"+
                str(htb1)+"::"+str(htb2)+"::"+str(htb3)+"::"+
                str(c_d0)+"::"+str(a_d0)+"::"+str(t0),
                htb1,htb2,htb3), c_d(c_d0), a_d(a_d0), t(t0) {}
@@ -473,10 +1235,10 @@ namespace Test {
       unsigned int t;
     public:
       /// Initialize test
-      BAB(HowToConstrain htc,
+      BAB(TestTags tags, HowToConstrain htc,
           HowToBranch htb1, HowToBranch htb2, HowToBranch htb3,
           unsigned int c_d0, unsigned int a_d0, unsigned int t0)
-        : Test("BAB::"+Model::name()+"::"+str(htc)+"::"+
+        : Test(tags,"BAB::"+Model::name()+"::"+str(htc)+"::"+
                str(htb1)+"::"+str(htb2)+"::"+str(htb3)+"::"+
                str(c_d0)+"::"+str(a_d0)+"::"+str(t0),
                htb1,htb2,htb3,htc), c_d(c_d0), a_d(a_d0), t(t0) {}
@@ -543,6 +1305,326 @@ namespace Test {
       }
     };
 
+    /// Space whose first slave search is restricted to x2, x3 in {0,1}
+    class RestrictedFirstSlave : public Gecode::IntMinimizeSpace {
+    public:
+      /// Distinct variables, the cost is x0
+      Gecode::IntVarArray x;
+      RestrictedFirstSlave(void) : x(*this,4,0,3) {
+        Gecode::distinct(*this,x);
+        Gecode::branch(*this,x,Gecode::INT_VAR_NONE(),Gecode::INT_VAL_MIN());
+      }
+      RestrictedFirstSlave(RestrictedFirstSlave& s)
+        : Gecode::IntMinimizeSpace(s) {
+        x.update(*this,s.x);
+      }
+      Gecode::Space* copy(void) override {
+        return new RestrictedFirstSlave(*this);
+      }
+      Gecode::IntVar cost(void) const override {
+        return x[0];
+      }
+      bool slave(const Gecode::MetaInfo& mi) override {
+        if ((mi.type() == Gecode::MetaInfo::RESTART) &&
+            (mi.reason() == Gecode::MetaInfo::RR_INIT)) {
+          Gecode::dom(*this,x[2],0,1);
+          Gecode::dom(*this,x[3],0,1);
+          return false;
+        }
+        return true;
+      }
+    };
+
+    /// No-goods from an incomplete slave search are not posted in the master
+    class RBSIncompleteNoGoods : public Base {
+    public:
+      RBSIncompleteNoGoods(void) : Base("Search::RBS::IncompleteNoGoods") {}
+      bool run(void) override {
+        RestrictedFirstSlave* m = new RestrictedFirstSlave;
+        Gecode::Search::Options o;
+        o.nogoods_limit = 128U;
+        o.cutoff = Gecode::Search::Cutoff::constant(100);
+        Gecode::RBS<RestrictedFirstSlave,Gecode::BAB> rbs(m,o);
+        delete m;
+        // The restricted search finds x0 = 2 and rules out x0 in {0,1}
+        int best = -1;
+        while (RestrictedFirstSlave* s = rbs.next()) {
+          best = s->x[0].val();
+          delete s;
+        }
+        return !rbs.stopped() && (best == 0);
+      }
+    };
+
+    RBSIncompleteNoGoods rbs_incomplete_nogoods;
+
+    /// Space without solutions whose search tree has several failures
+    class NoSolution : public Gecode::IntMinimizeSpace {
+    public:
+      /// Four variables that must be distinct with three values
+      Gecode::IntVarArray x;
+      NoSolution(void) : x(*this,4,0,2) {
+        for (int i=0; i<x.size(); i++)
+          for (int j=i+1; j<x.size(); j++)
+            Gecode::rel(*this,x[i],Gecode::IRT_NQ,x[j]);
+        Gecode::branch(*this,x,Gecode::INT_VAR_NONE(),Gecode::INT_VAL_MIN());
+      }
+      NoSolution(NoSolution& s) : Gecode::IntMinimizeSpace(s) {
+        x.update(*this,s.x);
+      }
+      Gecode::Space* copy(void) override {
+        return new NoSolution(*this);
+      }
+      Gecode::IntVar cost(void) const override {
+        return x[0];
+      }
+      bool master(const Gecode::MetaInfo& mi) override {
+        // Keep the branchers for the assets of a portfolio
+        if (mi.type() == Gecode::MetaInfo::PORTFOLIO)
+          return true;
+        return Gecode::IntMinimizeSpace::master(mi);
+      }
+    };
+
+    /// Space without solutions whose master fails at a restart after a limit
+    class FailingMaster : public NoSolution {
+    public:
+      FailingMaster(void) = default;
+      FailingMaster(FailingMaster& s) : NoSolution(s) {}
+      Gecode::Space* copy(void) override {
+        return new FailingMaster(*this);
+      }
+      bool master(const Gecode::MetaInfo& mi) override {
+        if ((mi.type() == Gecode::MetaInfo::RESTART) &&
+            (mi.reason() == Gecode::MetaInfo::RR_LIM))
+          fail();
+        return true;
+      }
+    };
+
+    /// A master failing at a restart after a limit proves exhaustion
+    class RBSFailedMaster : public Base {
+    public:
+      RBSFailedMaster(void) : Base("Search::RBS::FailedMaster") {}
+      bool run(void) override {
+        for (unsigned int t : {1U,2U}) {
+          FailingMaster* m = new FailingMaster;
+          Gecode::Search::Options o;
+          o.threads = t;
+          o.cutoff = Gecode::Search::Cutoff::constant(1);
+          Gecode::RBS<FailingMaster,Gecode::DFS> rbs(m,o);
+          delete m;
+          if (FailingMaster* s = rbs.next()) {
+            delete s;
+            return false;
+          }
+          Gecode::Search::Statistics s = rbs.statistics();
+          // The failures of the last slave search are counted once
+          if (rbs.stopped() || (s.restart != 1U) || (s.fail < 2U) ||
+              ((t == 1U) && (s.fail != 2U)))
+            return false;
+          if ((rbs.next() != nullptr) || rbs.stopped() ||
+              (rbs.statistics().fail != s.fail) ||
+              (rbs.statistics().node != s.node))
+            return false;
+        }
+        return true;
+      }
+    };
+
+    RBSFailedMaster rbs_failed_master;
+
+    /// Space without solutions whose restricted slaves fail at the root
+    class FailingSlave : public NoSolution {
+    public:
+      FailingSlave(void) = default;
+      FailingSlave(FailingSlave& s) : NoSolution(s) {}
+      Gecode::Space* copy(void) override {
+        return new FailingSlave(*this);
+      }
+      bool slave(const Gecode::MetaInfo& mi) override {
+        if ((mi.type() == Gecode::MetaInfo::RESTART) && (mi.restart() > 0)) {
+          fail();
+          return false;
+        }
+        return true;
+      }
+    };
+
+    /// Stop after five failures, or after many checks as a safeguard
+    class FiveFailures : public Gecode::Search::Stop {
+    public:
+      /// Number of checks
+      unsigned long int checks = 0;
+      bool stop(const Gecode::Search::Statistics& s,
+                const Gecode::Search::Options&) override {
+        return (s.fail >= 5) || (++checks > 1000);
+      }
+    };
+
+    /// Slave searches failing at the root count as failures
+    class RBSRootFailure : public Base {
+      template<template<class> class Engine>
+      static bool test(unsigned int threads) {
+        FailingSlave* m = new FailingSlave;
+        FiveFailures f;
+        Gecode::Search::Options o;
+        o.threads = threads;
+        o.stop = &f;
+        o.cutoff = Gecode::Search::Cutoff::constant(1);
+        Gecode::RBS<FailingSlave,Engine> rbs(m,o);
+        delete m;
+        if (FailingSlave* s = rbs.next()) {
+          delete s;
+          return false;
+        }
+        return rbs.stopped() && (f.checks <= 1000) &&
+          (rbs.statistics().fail >= 5);
+      }
+    public:
+      RBSRootFailure(void) : Base("Search::RBS::RootFailure") {}
+      bool run(void) override {
+        return test<Gecode::DFS>(1U) && test<Gecode::DFS>(2U) &&
+          test<Gecode::BAB>(1U) && test<Gecode::BAB>(2U) &&
+          test<Gecode::LDS>(1U);
+      }
+    };
+
+    RBSRootFailure rbs_root_failure;
+
+    /// Space with solutions whose first, incomplete slave fails at the root
+    class FailingFirstSlave : public RestrictedFirstSlave {
+    public:
+      FailingFirstSlave(void) = default;
+      FailingFirstSlave(FailingFirstSlave& s) : RestrictedFirstSlave(s) {}
+      Gecode::Space* copy(void) override {
+        return new FailingFirstSlave(*this);
+      }
+      bool slave(const Gecode::MetaInfo& mi) override {
+        if ((mi.type() == Gecode::MetaInfo::RESTART) &&
+            (mi.reason() == Gecode::MetaInfo::RR_INIT)) {
+          fail();
+          return false;
+        }
+        return true;
+      }
+    };
+
+    /// A failed first slave search that is incomplete is not a proof
+    class RBSFailedFirstSlave : public Base {
+      template<template<class> class Engine>
+      static bool test(unsigned int threads) {
+        FailingFirstSlave* m = new FailingFirstSlave;
+        Gecode::Search::Options o;
+        o.threads = threads;
+        o.cutoff = Gecode::Search::Cutoff::constant(1);
+        Gecode::RBS<FailingFirstSlave,Engine> rbs(m,o);
+        delete m;
+        FailingFirstSlave* s = rbs.next();
+        if (s == nullptr)
+          return false;
+        delete s;
+        return rbs.statistics().restart >= 1U;
+      }
+    public:
+      RBSFailedFirstSlave(void) : Base("Search::RBS::FailedFirstSlave") {}
+      bool run(void) override {
+        return test<Gecode::DFS>(1U) && test<Gecode::DFS>(2U) &&
+          test<Gecode::BAB>(1U) && test<Gecode::BAB>(2U) &&
+          test<Gecode::LDS>(1U);
+      }
+    };
+
+    RBSFailedFirstSlave rbs_failed_first_slave;
+
+    /// Stop after a number of failures, or after many checks as a safeguard
+    class FailureLimit : public Gecode::Search::Stop {
+    public:
+      /// Failure limit
+      unsigned long long int limit;
+      /// Number of checks, parallel engines can check concurrently
+      std::atomic<unsigned long int> checks{0};
+      FailureLimit(unsigned long long int l) : limit(l) {}
+      bool stop(const Gecode::Search::Statistics& s,
+                const Gecode::Search::Options&) override {
+        return (s.fail > limit) || (++checks > 1000);
+      }
+    };
+
+    /// A search exhausted when it reaches a failure limit is not stopped
+    class ExhaustedAtLimit : public Base {
+      template<template<class> class Engine>
+      static bool test(void) {
+        NoSolution root;
+        unsigned long long int f;
+        {
+          Engine<NoSolution> e(&root);
+          if (NoSolution* s = e.next()) {
+            delete s;
+            return false;
+          }
+          f = e.statistics().fail;
+        }
+        if (f < 2)
+          return false;
+        // The search is exhausted at the failure that exceeds the limit
+        {
+          FailureLimit l(f-1);
+          Gecode::Search::Options o;
+          o.stop = &l;
+          Engine<NoSolution> e(&root,o);
+          if ((e.next() != nullptr) || e.stopped())
+            return false;
+        }
+        // Restarts at that limit post no no-goods and would repeat forever
+        {
+          FailureLimit l(1000);
+          Gecode::Search::Options o;
+          o.stop = &l;
+          o.nogoods_limit = 128U;
+          o.cutoff = Gecode::Search::Cutoff::constant(f-1);
+          Gecode::RBS<NoSolution,Engine> rbs(&root,o);
+          if ((rbs.next() != nullptr) || rbs.stopped())
+            return false;
+        }
+        return true;
+      }
+    public:
+      ExhaustedAtLimit(void) : Base("Search::ExhaustedAtLimit") {}
+      bool run(void) override {
+        return test<Gecode::DFS>() && test<Gecode::BAB>();
+      }
+    };
+
+    ExhaustedAtLimit exhausted_at_limit;
+
+    /// Space for relaxing
+    class RelaxSpace : public Gecode::Space {
+    public:
+      RelaxSpace(void) = default;
+      RelaxSpace(RelaxSpace& s) : Gecode::Space(s) {}
+      Gecode::Space* copy(void) override {
+        return new RelaxSpace(*this);
+      }
+    };
+
+    /// Relaxing fails the space when a value cannot be kept
+    class RelaxFailed : public Base {
+    public:
+      RelaxFailed(void) : Base("Search::Relax::Failed") {}
+      bool run(void) override {
+        RelaxSpace s;
+        // The kept value lies in a hole of the domain
+        Gecode::IntVarArgs x(s,2,Gecode::IntSet({0,2}));
+        Gecode::IntVarArgs sx(s,2,1,1);
+        // Probability zero keeps one of the two values
+        Gecode::relax(s,x,sx,Gecode::Rnd(1U),0.0);
+        return s.failed();
+      }
+    };
+
+    RelaxFailed relax_failed;
+
     /// %Test for portfolio-based search
     template<class Model, template<class> class Engine>
     class PBS : public Test {
@@ -569,6 +1651,7 @@ namespace Test {
         o.stop = &f;
         Gecode::PBS<Model,Engine> pbs(m,o);
         if (best) {
+          delete m;
           Model* b = nullptr;
           while (true) {
             Model* s = pbs.next();
@@ -674,6 +1757,134 @@ namespace Test {
       }
     };
 
+    /// The stop object of a portfolio built from builders stops the builders
+    class PBSBuilderStop : public Base {
+      /// Function returning an engine builder
+      typedef Gecode::SEB (*Builder)(const Gecode::Search::Options&);
+      template<template<class> class Engine>
+      static bool test(unsigned int threads, Builder builder) {
+        NoSolution root;
+        FailureLimit l(1);
+        Gecode::Search::Options o;
+        o.threads = threads;
+        o.stop = &l;
+        Gecode::SEBs sebs(2);
+        sebs[0] = builder(Gecode::Search::Options::def);
+        sebs[1] = builder(Gecode::Search::Options::def);
+        Gecode::PBS<NoSolution,Engine> pbs(&root,sebs,o);
+        return (pbs.next() == nullptr) && pbs.stopped() && (l.checks <= 1000);
+      }
+    public:
+      PBSBuilderStop(void) : Base("Search::PBS::SEB::Stop") {}
+      bool run(void) override {
+        for (unsigned int t : {1U,2U})
+          if (!test<Gecode::DFS>(t,&Gecode::dfs<NoSolution>) ||
+              !test<Gecode::BAB>(t,&Gecode::bab<NoSolution>))
+            return false;
+        return true;
+      }
+    };
+
+    PBSBuilderStop pbs_builder_stop;
+
+    /// Restart-based assets of a portfolio share the cutoff sequence
+    class PBSRestartCutoff : public Base {
+      template<template<class> class Engine>
+      static bool test(unsigned int threads) {
+        NoSolution root;
+        Gecode::Search::Options o;
+        o.assets = 2;
+        o.threads = threads;
+        o.cutoff = Gecode::Search::Cutoff::geometric(1,2);
+        Gecode::PBS<NoSolution,Engine> pbs(&root,o);
+        return (pbs.next() == nullptr) && !pbs.stopped();
+      }
+    public:
+      PBSRestartCutoff(void) : Base("Search::PBS::RBS::Cutoff") {}
+      bool run(void) override {
+        for (unsigned int t : {1U,2U,4U})
+          if (!test<Gecode::RBS>(t) || !test<RestartPortfolio>(t))
+            return false;
+        return true;
+      }
+    };
+
+    PBSRestartCutoff pbs_restart_cutoff;
+
+    /**
+     * \brief Constant cutoff counting its deletions
+     *
+     * The cutoff exceeds the failures of NoSolution, so a restart-based
+     * asset finishes without restarting. Without no-goods, restarts with a
+     * smaller constant cutoff would repeat the same search forever.
+     */
+    class CountingCutoff : public Gecode::Search::CutoffConstant {
+    public:
+      /// Number of deletions, owned by the test
+      std::atomic<unsigned int>& deleted;
+      CountingCutoff(std::atomic<unsigned int>& d)
+        : Gecode::Search::CutoffConstant(1000), deleted(d) {}
+      ~CountingCutoff(void) override {
+        deleted++;
+      }
+    };
+
+    /// Space without solutions whose first portfolio asset fails
+    class FailingAsset : public NoSolution {
+    public:
+      FailingAsset(void) = default;
+      FailingAsset(FailingAsset& s) : NoSolution(s) {}
+      Gecode::Space* copy(void) override {
+        return new FailingAsset(*this);
+      }
+      bool slave(const Gecode::MetaInfo& mi) override {
+        if ((mi.type() == Gecode::MetaInfo::PORTFOLIO) && (mi.asset() == 0U))
+          fail();
+        return true;
+      }
+    };
+
+    /// A portfolio of restart-based assets deletes the cutoff exactly once
+    class PBSRestartCutoffDeleted : public Base {
+      template<class Root, template<class> class Engine>
+      static bool test(Root& root, unsigned int threads) {
+        std::atomic<unsigned int> deleted{0U};
+        {
+          Gecode::Search::Options o;
+          o.assets = 2;
+          o.threads = threads;
+          o.cutoff = new CountingCutoff(deleted);
+          Gecode::PBS<Root,Engine> pbs(&root,o);
+          if (Root* s = pbs.next()) {
+            delete s;
+            return false;
+          }
+          if (pbs.stopped())
+            return false;
+        }
+        return deleted == 1U;
+      }
+    public:
+      PBSRestartCutoffDeleted(void)
+        : Base("Search::PBS::RBS::CutoffDeleted") {}
+      bool run(void) override {
+        // A failed root, also for a portfolio of portfolios
+        NoSolution failed;
+        Gecode::rel(failed,failed.x[0],Gecode::IRT_LE,0);
+        // An asset of a portfolio of portfolios fails at its root
+        FailingAsset failing;
+        for (unsigned int t : {1U,2U,4U})
+          if (!test<NoSolution,Gecode::RBS>(failed,t) ||
+              !test<NoSolution,RestartPortfolio>(failed,t) ||
+              !test<FailingAsset,Gecode::RBS>(failing,t) ||
+              !test<FailingAsset,RestartPortfolio>(failing,t))
+            return false;
+        return true;
+      }
+    };
+
+    PBSRestartCutoffDeleted pbs_restart_cutoff_deleted;
+
     /// Iterator for branching types
     class BranchTypes {
     private:
@@ -741,12 +1952,21 @@ namespace Test {
                 for (BranchTypes htb2; htb2(); ++htb2)
                   for (BranchTypes htb3; htb3(); ++htb3)
                     (void) new DFS<HasSolutions>
-                      (htb1.htb(),htb2.htb(),htb3.htb(),c_d, a_d, t);
-              new DFS<FailImmediate>(HTB_NONE, HTB_NONE, HTB_NONE,
+                      ((htb1.htb() == HTB_BINARY) &&
+                       (htb2.htb() == HTB_NARY) &&
+                       (htb3.htb() == HTB_BINARY) &&
+                       (c_d == 1) && (a_d == 1) && (t == 1)
+                       ? TestTags::check()
+                       : TestTags(TestTags::sweep()),
+                       htb1.htb(),htb2.htb(),htb3.htb(),c_d,a_d,t);
+              new DFS<FailImmediate>(TestTags::standard(),
+                                     HTB_NONE, HTB_NONE, HTB_NONE,
                                      c_d, a_d, t);
-              new DFS<SolveImmediate>(HTB_NONE, HTB_NONE, HTB_NONE,
+              new DFS<SolveImmediate>(TestTags::sweep(),
+                                      HTB_NONE, HTB_NONE, HTB_NONE,
                                       c_d, a_d, t);
-              new DFS<HasSolutions>(HTB_NONE, HTB_NONE, HTB_NONE,
+              new DFS<HasSolutions>(TestTags::sweep(),
+                                    HTB_NONE, HTB_NONE, HTB_NONE,
                                     c_d, a_d, t);
             }
 
@@ -770,15 +1990,25 @@ namespace Test {
                   for (BranchTypes htb2; htb2(); ++htb2)
                     for (BranchTypes htb3; htb3(); ++htb3) {
                       (void) new BAB<HasSolutions>
-                        (htc.htc(),htb1.htb(),htb2.htb(),htb3.htb(),
+                        ((htc.htc() == HTC_BAL_GR) &&
+                         (htb1.htb() == HTB_BINARY) &&
+                         (htb2.htb() == HTB_BINARY) &&
+                         (htb3.htb() == HTB_BINARY) &&
+                         (c_d == 1) && (a_d == 1) && (t == 1)
+                         ? TestTags(TestTags::standard())
+                         : TestTags(TestTags::sweep()),
+                         htc.htc(),htb1.htb(),htb2.htb(),htb3.htb(),
                          c_d,a_d,t);
                   }
               (void) new BAB<FailImmediate>
-                (HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,c_d,a_d,t);
+                (TestTags::standard(),HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,
+                 c_d,a_d,t);
               (void) new BAB<SolveImmediate>
-                (HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,c_d,a_d,t);
+                (TestTags::sweep(),HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,
+                 c_d,a_d,t);
               (void) new BAB<HasSolutions>
-                (HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,c_d,a_d,t);
+                (TestTags::sweep(),HTC_NONE,HTB_NONE,HTB_NONE,HTB_NONE,
+                 c_d,a_d,t);
             }
         // Restart-based search
         for (unsigned int t=1; t<=4; t++) {

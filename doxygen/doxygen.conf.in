@@ -469,7 +469,8 @@ INPUT                  = doxygen.hh \
                          @top_srcdir@/gecode \
                          @top_srcdir@/examples \
                          @top_srcdir@/test \
-                         @top_srcdir@/tools/flatzinc
+                         @top_srcdir@/tools/flatzinc \
+                         @top_srcdir@/tools/instance
 
 # If the value of the INPUT tag contains directories, you can use the
 # FILE_PATTERNS tag to specify one or more wildcard pattern (like *.cpp
@@ -682,6 +683,11 @@ HTML_FOOTER            = @top_srcdir@/misc/doxygen/footer.html
 # stylesheeet applied on top of the standard doxygen stylesheet.
 
 HTML_EXTRA_STYLESHEET  = @top_srcdir@/misc/doxygen/stylesheet.css
+
+# Gecode's custom stylesheet is light-only. Disable Doxygen's automatic dark
+# mode so its generated colors cannot conflict with the custom colors.
+
+HTML_COLORSTYLE        = LIGHT
 
 # If the HTML_ALIGN_MEMBERS tag is set to YES, the members of classes,
 # files or namespaces will be aligned in HTML using tables. If set to
@@ -996,12 +1002,17 @@ PREDEFINED             = "GECODE_SET_EXPORT=" \
                          "GECODE_DRIVER_EXPORT=" \
                          "GECODE_GIST_EXPORT=" \
                          "GECODE_SUPPORT_EXPORT=" \
+                         "GECODE_TEST_EXPORT=" \
+                         "GECODE_TESTINT_EXPORT=" \
+                         "GECODE_TESTSET_EXPORT=" \
+                         "GECODE_TESTFLOAT_EXPORT=" \
                          "GECODE_MSC_VIRTUAL=" \
                          "GECODE_HAS_INT_VARS=1" \
                          "GECODE_HAS_SET_VARS=1" \
                          "GECODE_HAS_FLOAT_VARS=1" \
                          "GECODE_HAS_GIST=1" \
                          "GECODE_HAS_CPPROFILER=1" \
+                         "GECODE_HAS_EXPERIMENTAL=1" \
                          "GECODE_THREADS_PTHREADS=1" \
                          "GECODE_HAS_THREADS=1" \
                          "GECODE_HAS_MPFR=1" \

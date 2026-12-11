@@ -56,7 +56,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementUnion(const char* t)
-        : SetTest(t,5,ds_12,false) {}
+        : SetTest(TestTags::sweep(),t,5,ds_12,false) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         int selected = 0;
@@ -96,6 +96,42 @@ namespace Test { namespace Set {
     };
     ElementUnion _elementunion("Element::Union");
 
+    static IntSet ds_02(0,2);
+
+    /// Return whether \a y is the union of the sets in \a x at the indices in \a z
+    static bool
+    is_union_at(const SetAssignment& x, int n, int y, int z) {
+      Gecode::IntArgs selected_values;
+      for (CountableSetValues selector(x.lub, x[z]); selector(); ++selector) {
+        if (selector.val() < 0 || selector.val() >= n)
+          return false;
+        for (CountableSetValues v(x.lub, x[selector.val()]); v(); ++v)
+          selected_values << v.val();
+      }
+      Gecode::IntSet u(selected_values);
+      IntSetRanges ur(u);
+      CountableSetRanges yr(x.lub, x[y]);
+      return Iter::Ranges::equal(ur, yr);
+    }
+
+    /// %Test for %ElementUnion constraint whose selector is also the result
+    class ElementUnionShared : public SetTest {
+    public:
+      /// Create and register test
+      ElementUnionShared(const char* t)
+        : SetTest(t,4,ds_02,false) {}
+      /// %Test whether \a x is solution
+      virtual bool solution(const SetAssignment& x) const {
+        return is_union_at(x, 3, 3, 3);
+      }
+      /// Post constraint on \a x
+      virtual void post(Space& home, SetVarArray& x, IntVarArray&) {
+        Gecode::element(home, SOT_UNION, SetVarArgs{x[0], x[1], x[2]},
+                        x[3], x[3]);
+      }
+    };
+    ElementUnionShared _elementunion_shared("Element::Union::Shared");
+
     /// %Test for %ElementUnionConst constraint
     class ElementUnionConst : public SetTest {
     private:
@@ -105,7 +141,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementUnionConst(const char* t)
-        : SetTest(t,2,ds_13,false), i0(-3,-3), i1(-1,1), i2(0,2) {}
+        : SetTest(TestTags::sweep(),t,2,ds_13,false), i0(-3,-3), i1(-1,1), i2(0,2) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         int selected = 0;
@@ -145,12 +181,39 @@ namespace Test { namespace Set {
     };
     ElementUnionConst _elementunionconst("Element::UnionConst");
 
+    /// %Test for %ElementUnionConst constraint whose selector is also the result
+    class ElementUnionConstShared : public SetTest {
+    private:
+      const IntSetArgs xs{IntSet::empty, IntSet(2,2), IntSet(0,1)};
+    public:
+      /// Create and register test
+      ElementUnionConstShared(const char* t)
+        : SetTest(t,1,ds_02,false) {}
+      /// %Test whether \a x is solution
+      virtual bool solution(const SetAssignment& x) const {
+        Gecode::IntArgs selected_values;
+        for (CountableSetValues selector(x.lub, x[0]); selector(); ++selector)
+          for (IntSetValues v(xs[selector.val()]); v(); ++v)
+            selected_values << v.val();
+        Gecode::IntSet u(selected_values);
+        IntSetRanges ur(u);
+        CountableSetRanges sr(x.lub, x[0]);
+        return Iter::Ranges::equal(ur, sr);
+      }
+      /// Post constraint on \a x
+      virtual void post(Space& home, SetVarArray& x, IntVarArray&) {
+        Gecode::element(home, SOT_UNION, xs, x[0], x[0]);
+      }
+    };
+    ElementUnionConstShared
+      _elementunionconst_shared("Element::UnionConst::Shared");
+
     /// %Test for %ElementInter constraint
     class ElementInter : public SetTest {
     public:
       /// Create and register test
       ElementInter(const char* t)
-        : SetTest(t,5,ds_12,false) {}
+        : SetTest(TestTags::sweep(),t,5,ds_12,false) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         int selected = 0;
@@ -194,7 +257,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementInterIn(const char* t)
-        : SetTest(t,5,ds_12,false) {}
+        : SetTest(TestTags::sweep(),t,5,ds_12,false) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         int selected = 0;
@@ -239,7 +302,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementDisjoint(const char* t)
-        : SetTest(t,5,ds_12,false) {}
+        : SetTest(TestTags::standard(),t,5,ds_12,false) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         int selected = 0;
@@ -291,7 +354,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementSet(const char* t)
-        : SetTest(t,4,ds_12,false,true) {}
+        : SetTest(TestTags::sweep(),t,4,ds_12,false,true) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         if (x.intval() < 0 || x.intval() > 2)
@@ -319,7 +382,7 @@ namespace Test { namespace Set {
     public:
       /// Create and register test
       ElementSetConst(const char* t)
-        : SetTest(t,1,ds_13,false,true), i0(-3,-3), i1(-1,1), i2(0,2) {}
+        : SetTest(TestTags::sweep(),t,1,ds_13,false,true), i0(-3,-3), i1(-1,1), i2(0,2) {}
       /// %Test whether \a x is solution
       virtual bool solution(const SetAssignment& x) const {
         if (x.intval() < 0 || x.intval() > 2)
@@ -346,7 +409,7 @@ namespace Test { namespace Set {
      public:
        /// Create and register test
        MatrixIntSet(void)
-         : SetTest("Element::Matrix::IntSet",1,IntSet(0,3),false,2),
+         : SetTest(TestTags::sweep(),"Element::Matrix::IntSet",1,IntSet(0,3),false,2),
            tm(4) {
          tm[0]=IntSet(0,0); tm[1]=IntSet(1,1);
          tm[2]=IntSet(2,2); tm[3]=IntSet(3,3);

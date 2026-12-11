@@ -43,7 +43,7 @@ CXXFLAGS="-std=c++17 -fPIC -DGECODE_MEMORY_ALIGNMENT=16" \
     --disable-gist \
     --disable-qt 2>&1 | tee configure.log
 
-! grep -Fq "unexpected operator" configure.log
+if grep -Fq "unexpected operator" configure.log; then exit 1; fi
 grep -Eq '^export DLLSUFFIX[[:space:]]*=[[:space:]]*\.' Makefile
 grep -Fq "VIS = \$(top_srcdir)/gecode/int/var-imp/int.vis \$(top_srcdir)/gecode/int/var-imp/bool.vis \$(top_srcdir)/gecode/string/var-imp/string.vis \$(top_srcdir)/gecode/set/var-imp/set.vis \$(top_srcdir)/gecode/float/var-imp/float.vis $PWD/custom-one.vis $PWD/custom-two.vis" Makefile
 

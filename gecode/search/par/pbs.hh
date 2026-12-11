@@ -48,15 +48,21 @@ namespace Gecode { namespace Search { namespace Par {
   private:
     /// The stop object for the slaves
     Stop* so;
+    /// The stop object for the portfolio (possibly nullptr)
+    Stop* po;
+    /// Worker control for waking a paused asset
+    WorkerControl worker_control;
     /// Whether search must be stopped
     std::atomic<bool>* tostop;
   public:
-    /// Initialize
-    PortfolioStop(Stop* so);
+    /// Initialize with slave stop \a so, portfolio stop \a po, and \a control
+    PortfolioStop(Stop* so, Stop* po, const WorkerControl& control);
     /// Set pointer to shared \a tostop variable
     void share(std::atomic<bool>* ts);
     /// Return true if portfolio engine must be stopped
     virtual bool stop(const Statistics& s, const Options& o);
+    /// Wake workers so that a paused asset can observe the portfolio stop
+    void wake(void);
     /// Signal whether search must be stopped
     void stop(bool s);
     /// Whether search must be stopped
@@ -97,10 +103,14 @@ namespace Gecode { namespace Search { namespace Par {
     Statistics statistics(void) const;
     /// Check whether slave has been stopped
     bool stopped(void) const;
+    /// Check whether slave stopped at a local limit
+    bool limited(void) const;
     /// Return the completion terminator
     virtual Support::Terminator* terminator(void) const;
     /// Wait for the slave to complete its current run
     void wait(void);
+    /// Wake a paused slave so that it can observe the portfolio stop
+    void wake(void);
     /// Constrain with better solution \a b
     void constrain(const Space& b);
     /// Perform one run
@@ -170,6 +180,8 @@ namespace Gecode { namespace Search { namespace Par {
     unsigned int n_active;
     /// Whether a slave has been stopped
     std::atomic<bool> slave_stop;
+    /// Whether a slave stopped at a local limit
+    bool incomplete;
     /// Shared stop flag
     std::atomic<bool> tostop;
     /// Collect solutions in this

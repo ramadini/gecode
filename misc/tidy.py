@@ -35,6 +35,7 @@ MODULES = {
     "minimodel",
     "graph",
     "scheduling",
+    "instance",
     "driver",
     "iter",
     "support",
@@ -62,6 +63,7 @@ class Entry:
     module: str
     what: str
     rank: str
+    experimental: str
     bug: str
     issue: str
     thanks: str
@@ -100,8 +102,8 @@ def is_tracked(path: Path) -> bool:
     return run(["git", "ls-files", "--error-unmatch", rel]).returncode == 0
 
 
-def parse_changelog() -> tuple[list[Release], list[Entry]]:
-    lines = CHANGELOG_IN.read_text().splitlines(keepends=True)
+def parse_changelog(source: str | None = None) -> tuple[list[Release], list[Entry]]:
+    lines = (CHANGELOG_IN.read_text() if source is None else source).splitlines(keepends=True)
     releases: list[Release] = []
     entries: list[Entry] = []
     current_release: Release | None = None
@@ -129,7 +131,7 @@ def parse_changelog() -> tuple[list[Release], list[Entry]]:
                     date = match.group(1).rstrip("\n")
                 if "[DESCRIPTION]" in current:
                     break
-            while idx < len(lines) and "[ENTRY]" not in lines[idx]:
+            while idx < len(lines) and "[ENTRY]" not in lines[idx] and "[RELEASE]" not in lines[idx]:
                 idx += 1
             current_release = Release(start, version, date)
             releases.append(current_release)
@@ -145,6 +147,7 @@ def parse_changelog() -> tuple[list[Release], list[Entry]]:
                 "module": "",
                 "what": "",
                 "rank": "",
+                "experimental": "false",
                 "bug": "",
                 "issue": "",
                 "thanks": "",
@@ -154,6 +157,7 @@ def parse_changelog() -> tuple[list[Release], list[Entry]]:
                 "module": "Module",
                 "what": "What",
                 "rank": "Rank",
+                "experimental": "Experimental",
                 "bug": "Bug",
                 "issue": "Issue",
                 "thanks": "Thanks",
@@ -234,6 +238,8 @@ def validate_changelog_entries(generated: str) -> list[str]:
             errors.append(f"line {entry.line}: unknown module {entry.module!r}")
         if entry.what not in WHATS:
             errors.append(f"line {entry.line}: unknown change type {entry.what!r}")
+        if entry.experimental not in {"true", "false"}:
+            errors.append(f"line {entry.line}: invalid Experimental value {entry.experimental!r}")
         if entry.rank not in RANKS:
             errors.append(f"line {entry.line}: unknown rank {entry.rank!r}")
 
@@ -258,7 +264,7 @@ def validate_changelog_entries(generated: str) -> list[str]:
         if entry.issue:
             expected.append(f"issue {entry.issue}")
         if entry.thanks:
-            expected.append(f"thanks to {entry.thanks}")
+            expected.append("thanks to " + entry.thanks.replace("@", r"\@"))
         if entry.author:
             expected.append(f"contributed by {entry.author}")
         for item in expected:
@@ -431,6 +437,32 @@ Previous release.
             )
         )
 
+    empty_source = (
+        "[RELEASE]\nVersion: 1.1.0\nDate: unreleased\n[DESCRIPTION]\n"
+        "Next development release.\n\n" + regression_source
+    )
+    empty_releases, empty_entries = parse_changelog(empty_source)
+    if [release.version for release in empty_releases] != ["1.1.0", "1.0.0", "0.9.0"]:
+        errors.append("changelog parser lost an empty release section")
+    if any(entry.release.version != "1.0.0" for entry in empty_entries):
+        errors.append("changelog parser assigned entries to an empty release")
+    for generator in (GEN_CURRENT_CHANGELOG, GEN_CHANGELOG, ROOT / "misc" / "gentxtchangelog.py"):
+        rendered = run(["uv", "run", str(generator)], stdin=empty_source)
+        if rendered.returncode != 0:
+            errors.append(f"{generator.name}: empty-release regression failed to generate")
+        elif generator == GEN_CURRENT_CHANGELOG:
+            errors.extend(compare_current_descriptions(rendered.stdout, [], context="empty current release"))
+        else:
+            if "[RELEASE]" in rendered.stdout:
+                errors.append(f"{generator.name}: release header leaked into its description")
+            if generator == GEN_CHANGELOG:
+                empty_section = generated_section(rendered.stdout, "1.1.0")
+                previous_section = generated_section(rendered.stdout, "1.0.0")
+            else:
+                empty_section, _, previous_section = rendered.stdout.partition("Changes in Version 1.0.0")
+            if "Short." in empty_section or "Short." not in previous_section:
+                errors.append(f"{generator.name}: entries moved across an empty release boundary")
+
     invalid_fields = {
         "Module": ("unknown module", "invalid-module"),
         "What": ("unknown change type", "invalid-what"),
@@ -471,10 +503,48 @@ Previous release.
     return errors
 
 
+def validate_experimental_changelog() -> list[str]:
+    errors = []
+    release = "[RELEASE]\nVersion: 1.0.0\nDate: 2000-01-01\n[DESCRIPTION]\nFixture.\n"
+
+    def entry(description: str, experimental: str = "", module: str = "search", what: str = "new") -> str:
+        field = f"Experimental: {experimental}\n" if experimental else ""
+        return (f"[ENTRY]\nModule: {module}\nWhat: {what}\nRank: minor\n"
+                + field + f"[DESCRIPTION]\n{description}\n")
+
+    # Mixed input order checks separation while preserving module/type order.
+    source = release + entry("Preview search change.", "true", what="change")
+    source += entry("Ordinary omitted.") + entry("Preview kernel.", "true", "kernel")
+    source += entry("Ordinary false.", "false") + entry("Preview search addition.", "true")
+    older = release.replace("1.0.0", "0.9.0") + entry("Older ordinary.")
+    for generator in (GEN_CHANGELOG, ROOT / "misc" / "gentxtchangelog.py", GEN_CURRENT_CHANGELOG):
+        for suffix in ("", older):
+            result = run(["uv", "run", str(generator)], stdin=source + suffix)
+            output = result.stdout
+            markers = ["Ordinary omitted.", "Ordinary false.", "Experimental changes",
+                       "Preview kernel.", "Preview search addition.", "Preview search change."]
+            positions = [output.find(marker) for marker in markers]
+            if result.returncode or min(positions) < 0 or positions != sorted(positions):
+                errors.append(f"{generator.name}: experimental separation/order regression")
+            if output.count("Experimental changes") != 1:
+                errors.append(f"{generator.name}: experimental heading leaked across releases")
+        omitted = run(["uv", "run", str(generator)], stdin=release + entry("Ordinary."))
+        explicit = run(["uv", "run", str(generator)], stdin=release + entry("Ordinary.", "false"))
+        if omitted.returncode or explicit.returncode or omitted.stdout != explicit.stdout or "Experimental changes" in omitted.stdout:
+            errors.append(f"{generator.name}: false/omitted historical rendering differs")
+        for value in ("TRUE", "False", "yes", "1", "", "true "):
+            invalid = entry("Invalid.", "true").replace("Experimental: true", f"Experimental: {value}")
+            result = run(["uv", "run", str(generator)], stdin=release + invalid)
+            if result.returncode == 0 or "invalid Experimental value" not in result.stderr:
+                errors.append(f"{generator.name}: accepted invalid Experimental {value!r}")
+    return errors
+
+
 def check_changelog(*, fix: bool) -> int:
     generated = generate_changelog()
     errors = validate_changelog_entries(generated)
     errors.extend(validate_current_changelog())
+    errors.extend(validate_experimental_changelog())
 
     if is_tracked(CHANGELOG_HH):
         if CHANGELOG_HH.exists() and CHANGELOG_HH.read_text() == generated:

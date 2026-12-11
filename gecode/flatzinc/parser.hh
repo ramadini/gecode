@@ -54,6 +54,7 @@ extern "C" int isatty(int);
 
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <array>
 #include <iostream>
 #include <algorithm>
@@ -206,17 +207,21 @@ namespace Gecode { namespace FlatZinc {
   public:
     ParserState(const std::string& b, std::ostream& err0,
                 Gecode::FlatZinc::FlatZincSpace* fg0)
-    : buf(b.c_str()), pos(0), length(b.size()), fg(fg0),
+    : yyscanner(nullptr), buf(b.c_str()), pos(0),
+      length(b.size()), fg(fg0),
       stringAlphabet(Gecode::String::StringAlphabet::bytes().symbols()),
       hadError(false), err(err0),
-      stringParserState(NULL) {}
+      stringParserState(nullptr) {}
 
     ParserState(char* buf0, int length0, std::ostream& err0,
                 Gecode::FlatZinc::FlatZincSpace* fg0)
-    : buf(buf0), pos(0), length(length0), fg(fg0),
+    : yyscanner(nullptr), buf(buf0), pos(0),
+      length(length0), fg(fg0),
       stringAlphabet(Gecode::String::StringAlphabet::bytes().symbols()),
       hadError(false), err(err0),
-      stringParserState(NULL) {}
+      stringParserState(nullptr) {}
+
+    ~ParserState(void);
 
     void* yyscanner;
     const char* buf;
@@ -232,6 +237,9 @@ namespace Gecode { namespace FlatZinc {
     std::vector<varspec> floatvars;
     std::vector<varspec> stringvars;
     std::vector<int> arrays;
+    /// One shared node per array parameter that has been referenced, by
+    /// position in \a arrays (see shared_value_array in parser.yxx)
+    std::unordered_map<int,AST::SharedArray*> shared_value_arrays;
     std::vector<AST::SetLit> setvals;
     std::vector<double> floatvals;
     std::vector<AST::String> stringvals;
@@ -292,6 +300,7 @@ namespace Gecode { namespace FlatZinc {
         } else {
           a->a.push_back(_output[i].second);
         }
+        _output[i].second = nullptr;
         a->a.push_back(new AST::String(";\n"));
       }
       return a;

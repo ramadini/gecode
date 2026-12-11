@@ -32,14 +32,30 @@
  */
 
 #include <gecode/search.hh>
+#include <gecode/search/worker-control.hh>
 
 namespace Gecode { namespace Search {
+
+  Engine::Engine(void)
+    : worker_control() {}
+
+  Engine::Engine(const Options& o, unsigned int capacity)
+    : worker_control(o.worker_control) {
+    WorkerControlAccess::attach(worker_control,capacity);
+  }
 
   void
   Engine::constrain(const Space& b) {
     (void) b;
     throw NoBest("Engine::constrain");
   }
+#ifdef GECODE_HAS_EXPERIMENTAL
+  bool
+  Engine::limited(void) const {
+    return false;
+  }
+
+#endif
   void
   Engine::reset(Space* s) {
     (void) s;
@@ -48,6 +64,16 @@ namespace Gecode { namespace Search {
   Engine::nogoods(void) {
     return NoGoods::eng;
   }
+
+  Engine::~Engine(void) {
+    WorkerControlAccess::detach(worker_control);
+  }
+
+  /*
+   * Defined out of line so that the vtable, and with it the destructor of
+   * the options, is only emitted in the search library.
+   */
+  Builder::~Builder(void) {}
 
 }}
 
