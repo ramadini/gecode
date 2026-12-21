@@ -57,7 +57,8 @@ namespace Gecode { namespace Support { namespace FailPoint {
     SpaceDisposeNoticeArray,
     SpaceDisposalArray,
     NSIntSetRange,
-    MiniModel
+    MiniModel,
+    ThreadLaunch
   };
 
   /// Reset all failpoint state

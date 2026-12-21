@@ -55,6 +55,11 @@ namespace Gecode {
 
   class Space;
 
+  namespace Search { namespace Seq {
+    class RBS;
+  }}
+  template<class T, template<class> class E> class RBS;
+
   /**
    * \defgroup TaskVarMEPC Generic modification events and propagation conditions
    *
@@ -1800,6 +1805,8 @@ namespace Gecode {
     friend class Region;
     friend class AFC;
     friend class PostInfo;
+    friend class Search::Seq::RBS;
+    template<class T, template<class> class E> friend class RBS;
     friend GECODE_KERNEL_EXPORT
     void trace(Home home, TraceFilter tf, int te, Tracer& t);
   private:
@@ -2052,6 +2059,15 @@ namespace Gecode {
      */
     GECODE_KERNEL_EXPORT
     void ap_ignore_dispose(Actor* a, bool d);
+    /**
+     * \brief Reserve in this space the brancher ids that clone \a s uses
+     *
+     * A restart meta search engine calls this on its master after slave()
+     * has run on the clone \a s. A brancher that master() posts later then
+     * never gets the id of a brancher that slave() posted, so a no-good
+     * recorded in the slave cannot reach the wrong brancher of the master.
+     */
+    void reserve_brancher_ids(const Space& s);
   public:
     /**
      * \brief Suppress global propagator information during scoped posting
@@ -2173,6 +2189,14 @@ namespace Gecode {
      *     the master space. The return value is ignored.
      *
      *     The default function does nothing.
+     *
+     * No-goods refer to the branchers that created their choices. A
+     * restart meta search engine keeps a brancher that master() posts
+     * from taking the identity of a brancher that slave() posted, so the
+     * no-goods of a slave are never posted for the wrong brancher. This
+     * does not cover branchers that other branchers post while a slave is
+     * searched: if there are such branchers, master() must not post
+     * branchers.
      *
      * \ingroup TaskModelScript
      */
@@ -2948,7 +2972,7 @@ namespace Gecode {
       rfree(b,n);
       return p;
     } else {
-      rfree(b+m,m-n);
+      rfree(b+m,n-m);
       return b;
     }
   }
@@ -3031,7 +3055,7 @@ namespace Gecode {
       free<T>(b,n);
       return p;
     } else {
-      free<T>(b+m,m-n);
+      free<T>(b+m,n-m);
       return b;
     }
   }
@@ -3100,7 +3124,7 @@ namespace Gecode {
   template<class T>
   forceinline T**
   Space::realloc(T** b, long unsigned int n, long unsigned int m) {
-    return static_cast<T**>(rrealloc(b,n*sizeof(T),m*sizeof(T*)));
+    return static_cast<T**>(rrealloc(b,n*sizeof(T*),m*sizeof(T*)));
   }
   template<class T>
   forceinline T**
@@ -3378,6 +3402,13 @@ namespace Gecode {
   Space::status(void) {
     StatusStatistics stat;
     return status(stat);
+  }
+
+  forceinline void
+  Space::reserve_brancher_ids(const Space& s) {
+    unsigned int n = s.pc.p.bid_sc >> sc_bits;
+    if (n > (pc.p.bid_sc >> sc_bits))
+      pc.p.bid_sc = (n << sc_bits) | (pc.p.bid_sc & ((1U << sc_bits) - 1U));
   }
 
   forceinline Space*

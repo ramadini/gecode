@@ -48,7 +48,7 @@ namespace Gecode { namespace Search { namespace Par {
   template<class Tracer>
   forceinline typename BAB<Tracer>::Worker*
   BAB<Tracer>::worker(unsigned int i) const {
-    return _worker[i];
+    return static_cast<Worker*>(this->_worker[i]);
   }
 
   template<class Tracer>
@@ -96,20 +96,16 @@ namespace Gecode { namespace Search { namespace Par {
     : Engine<Tracer>(o), best(nullptr) {
     WrapTraceRecorder::engine(o.tracer, SearchTracer::EngineType::DFS,
                               workers());
-    // Create workers
-    _worker = static_cast<Worker**>
-      (heap.ralloc(workers() * sizeof(Worker*)));
     // The first worker gets the entire search tree
-    _worker[0] = new Worker(s,*this,0U);
+    this->_worker[0] = new Worker(s,*this,0U);
     // All other workers start with no work
     for (unsigned int i=1U; i<workers(); i++)
-      _worker[i] = new Worker(nullptr,*this,i);
-    this->scheduler_enable(_worker[0]->owns_work());
+      this->_worker[i] = new Worker(nullptr,*this,i);
+    this->scheduler_enable(worker(0)->owns_work());
     // Block all workers
     block();
     // Create and start threads
-    for (unsigned int i=0U; i<workers(); i++)
-      Support::Thread::run(_worker[i]);
+    this->launch();
   }
 
 
@@ -119,9 +115,11 @@ namespace Gecode { namespace Search { namespace Par {
   template<class Tracer>
   forceinline void
   BAB<Tracer>::Worker::better(Space* b) {
+    // Clone first, so that best stays valid and m unlocked if cloning throws
+    Space* c = b->clone();
     m.acquire();
     delete best;
-    best = b->clone();
+    best = c;
     mark = path.entries();
     if (cur != nullptr)
       cur->constrain(*best);
@@ -137,13 +135,12 @@ namespace Gecode { namespace Search { namespace Par {
         delete s;
         m_search.release();
         return;
-      } else {
-        delete best;
-        best = s->clone();
       }
-    } else {
-      best = s->clone();
     }
+    // Clone first, so that best stays valid if cloning throws
+    Space* c = s->clone();
+    delete best;
+    best = c;
     // Announce better solutions
     for (unsigned int i=0U; i<workers(); i++)
       worker(i)->better(best);
@@ -202,20 +199,19 @@ namespace Gecode { namespace Search { namespace Par {
   template<class Tracer>
   void
   BAB<Tracer>::constrain(const Space& b) {
-    m_search.acquire();
+    Support::Lock lock(m_search);
     if (best != nullptr) {
       best->constrain(b);
-      if (best->status() != SS_FAILED) {
-        m_search.release();
+      if (best->status() != SS_FAILED)
         return;
-      }
-      delete best;
     }
-    best = b.clone();
+    // Clone first, so that best stays valid if cloning throws
+    Space* c = b.clone();
+    delete best;
+    best = c;
     // Announce better solutions
     for (unsigned int i=0U; i<workers(); i++)
       worker(i)->better(best);
-    m_search.release();
   }
 
   /*
@@ -426,7 +422,10 @@ namespace Gecode { namespace Search { namespace Par {
     release(C_RESET);
     // Wait for reset cycle started
     e_reset_ack_start.wait();
-    ng = &worker(0)->nogoods();
+    // A better solution still in the queue has already constrained the
+    // workers. No-goods from their paths are not valid under the weaker
+    // solution returned by next(), so report none.
+    ng = solutions.empty() ? &worker(0)->nogoods() : &NoGoods::eng;
     // Block workers again to ensure invariant
     block();
     // Release reset lock
@@ -448,7 +447,6 @@ namespace Gecode { namespace Search { namespace Par {
   BAB<Tracer>::~BAB(void) {
     terminate();
     delete best;
-    heap.rfree(_worker);
   }
 
 }}}

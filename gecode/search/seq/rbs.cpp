@@ -38,6 +38,8 @@
 
 #include <gecode/search/seq/rbs.hh>
 
+#include <memory>
+
 namespace Gecode { namespace Search { namespace Seq {
 
   bool
@@ -97,11 +99,14 @@ namespace Gecode { namespace Search { namespace Seq {
         return nullptr;
       } else if (r) {
         stop->update(e->statistics());
-        Space* slave = master;
-        master = master->clone();
+        // The old master becomes the slave, which is deleted if slave() throws
+        std::unique_ptr<Space> next_master(master->clone());
+        std::unique_ptr<Space> slave(master);
+        master = next_master.release();
         complete = slave->slave(mi);
+        master->reserve_brancher_ids(*slave);
         nogoods_valid = complete;
-        e->reset(slave);
+        e->reset(slave.release());
         sslr = 0;
         stop->restart();
       }
@@ -109,11 +114,14 @@ namespace Gecode { namespace Search { namespace Seq {
     while (true) {
       Space* n = e->next();
       if (n != nullptr) {
-        // The engine found a solution
+        // The engine found a solution; clone first, so that last stays
+        // valid if cloning throws
+        std::unique_ptr<Space> s(n);
+        Space* c = n->clone();
         restart = true;
         delete last;
-        last = n->clone();
-        return n;
+        last = c;
+        return s.release();
       } else if ( (!complete && !e->stopped()) ||
                   (e->stopped() && stop->enginestopped()) ) {
         // The engine must perform a true restart
@@ -144,11 +152,14 @@ namespace Gecode { namespace Search { namespace Seq {
           e->reset(nullptr);
           return nullptr;
         }
-        Space* slave = master;
-        master = master->clone();
+        // The old master becomes the slave, which is deleted if slave() throws
+        std::unique_ptr<Space> next_master(master->clone());
+        std::unique_ptr<Space> slave(master);
+        master = next_master.release();
         complete = slave->slave(mi);
+        master->reserve_brancher_ids(*slave);
         nogoods_valid = complete;
-        e->reset(slave);
+        e->reset(slave.release());
       } else {
         return nullptr;
       }
@@ -170,13 +181,13 @@ namespace Gecode { namespace Search { namespace Seq {
       return;
     if (last != nullptr) {
       last->constrain(b);
-      if (last->status() == SS_FAILED) {
-        delete last;
-      } else {
+      if (last->status() != SS_FAILED)
         return;
-      }
     }
-    last = b.clone();
+    // Clone first, so that last stays valid if cloning throws
+    Space* c = b.clone();
+    delete last;
+    last = c;
     master->constrain(b);
     e->constrain(b);
   }

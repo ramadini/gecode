@@ -78,7 +78,9 @@ namespace Gecode { namespace Search { namespace Par {
   template<class Tracer>
   forceinline unsigned int
   Path<Tracer>::Edge::truealt(void) const {
-    return std::min(_alt,_choice->alternatives()-1);
+    // After stealing, LAO may move past a last alternative below
+    // alternatives()-1
+    return std::min(_alt,_alt_max);
   }
   template<class Tracer>
   forceinline bool
@@ -151,7 +153,15 @@ namespace Gecode { namespace Search { namespace Par {
       // Topmost stack entry was LAO -> reuse
       ds.pop().dispose();
     }
-    Edge sn(s,c,nid);
+    // The path owns c, also when creating the edge throws. Once pushed, the
+    // edge belongs to the stack, even when growing the stack throws.
+    Edge sn;
+    try {
+      sn = Edge(s,c,nid);
+    } catch (...) {
+      delete c;
+      throw;
+    }
     if (sn.work())
       n_work++;
     ds.push(sn);

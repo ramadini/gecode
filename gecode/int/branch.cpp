@@ -150,16 +150,17 @@ namespace Gecode {
          IntVarValPrint vvp) {
     using namespace Int;
     if (home.failed()) return;
+    vars.expand(home,x);
     ViewArray<IntView> xv(home,x);
     ViewSel<IntView>* vs[1] = {
-      new (home) ViewSelNone<IntView>(home,vars)
+      Branch::viewsel(home,vars)
     };
     postviewvalbrancher<IntView,1,int,1>
       (home,xv,vs,Branch::valselcommit(home,vals),bf,vvp);
   }
 
   void
-  branch(Home home, const IntVarArgs& x,
+  assign(Home home, const IntVarArgs& x,
          TieBreak<IntVarBranch> vars, IntAssign vals,
          IntBranchFilter bf,
          IntVarValPrint vvp) {
@@ -289,9 +290,10 @@ namespace Gecode {
          BoolVarValPrint vvp) {
     using namespace Int;
     if (home.failed()) return;
+    vars.expand(home,x);
     ViewArray<BoolView> xv(home,x);
     ViewSel<BoolView>* vs[1] = {
-      new (home) ViewSelNone<BoolView>(home,vars)
+      Branch::viewsel(home,vars)
     };
     postviewvalbrancher<BoolView,1,int,1>
       (home,xv,vs,Branch::valselcommit(home,vals),bf,vvp);

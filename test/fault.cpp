@@ -39,6 +39,9 @@
 
 #include "test/test.hh"
 
+#include <atomic>
+#include <memory>
+
 namespace Test { namespace Fault {
 
   using namespace Gecode;
@@ -833,6 +836,191 @@ namespace Test { namespace Fault {
   }
 #endif
 
+  /// Branches deeper than the initial capacity of the search path stack
+  class DeepBranchSpace : public Space {
+  public:
+    /// Number of spaces alive, also counted by parallel workers
+    static std::atomic<int> live;
+    BoolVarArray x;
+    DeepBranchSpace(void) : x(*this,100,0,1) {
+      branch(*this,x,BOOL_VAR_NONE(),BOOL_VAL_MIN());
+      live++;
+    }
+    DeepBranchSpace(DeepBranchSpace& s) : Space(s) {
+      x.update(*this,s.x);
+      live++;
+    }
+    virtual ~DeepBranchSpace(void) {
+      live--;
+    }
+    virtual Space* copy(void) {
+      return new DeepBranchSpace(*this);
+    }
+  };
+
+  std::atomic<int> DeepBranchSpace::live{0};
+
+  /// A heap failure during search leaves no clone behind
+  bool deep_search_heap_failures_release_path(void) {
+    FaultScope scope;
+    bool saw_failure = false;
+    for (unsigned long long budget = 0; budget < 4096; budget++) {
+      DeepBranchSpace s;
+      Support::FailPoint::reset();
+      Support::FailPoint::fail_after(Phase::Heap,budget);
+      try {
+        DFS<DeepBranchSpace> e(&s);
+        std::unique_ptr<DeepBranchSpace> sol(e.next());
+        Support::FailPoint::reset();
+        return saw_failure && (sol != nullptr);
+      } catch (const MemoryExhausted&) {
+        Support::FailPoint::reset();
+        saw_failure = true;
+        // Only the root is left once the engine is deleted
+        if (DeepBranchSpace::live != 1)
+          return false;
+      } catch (...) {
+        Support::FailPoint::reset();
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// A parallel DFS that cannot start all its workers stops the started ones
+  bool parallel_dfs_launch_failure(void) {
+    FaultScope scope;
+    DeepBranchSpace root;
+    Search::Options o;
+    o.threads = 2;
+    delete dfs(&root,o);
+    // The first worker starts, the second does not
+    Support::FailPoint::fail_after(Phase::ThreadLaunch,1);
+    try {
+      DFS<DeepBranchSpace> e(&root,o);
+      return false;
+    } catch (const MemoryExhausted&) {
+      // Expected
+    }
+    Support::FailPoint::reset();
+    // The started worker has terminated and deleted its copy of the root
+    return DeepBranchSpace::live == 1;
+  }
+
+  /// Minimize x, trying the largest value first
+  class MinimizeSpace : public IntMinimizeSpace {
+  public:
+    IntVar x;
+    MinimizeSpace(void) : x(*this,0,3) {
+      branch(*this,x,INT_VAL_MAX());
+    }
+    MinimizeSpace(MinimizeSpace& s) : IntMinimizeSpace(s) {
+      x.update(*this,s.x);
+    }
+    virtual Space* copy(void) {
+      return new MinimizeSpace(*this);
+    }
+    virtual IntVar cost(void) const {
+      return x;
+    }
+  };
+
+  /// Cutoff counting its deletions
+  class CountingCutoff : public Search::CutoffConstant {
+  public:
+    unsigned int& deleted;
+    CountingCutoff(unsigned int& d)
+      : Search::CutoffConstant(1000), deleted(d) {}
+    virtual ~CountingCutoff(void) {
+      deleted++;
+    }
+  };
+
+  /// An RBS builder deletes its cutoff once, also when building fails
+  bool rbs_build_heap_failures_delete_cutoff(void) {
+    FaultScope scope;
+    bool saw_failure = false;
+    for (unsigned long long budget = 0; budget < 64; budget++) {
+      unsigned int deleted = 0U;
+      bool built = false;
+      {
+        Search::Options o;
+        o.threads = 1;
+        o.cutoff = new CountingCutoff(deleted);
+        std::unique_ptr<Search::Builder> b(rbs<MinimizeSpace,DFS>(o));
+        MinimizeSpace root;
+        Support::FailPoint::fail_after(Phase::Heap,budget);
+        try {
+          std::unique_ptr<Search::Engine> e((*b)(&root));
+          Support::FailPoint::reset();
+          built = true;
+        } catch (const MemoryExhausted&) {
+          Support::FailPoint::reset();
+          saw_failure = true;
+        } catch (...) {
+          Support::FailPoint::reset();
+          return false;
+        }
+      }
+      if (deleted != 1U)
+        return false;
+      if (built)
+        return saw_failure;
+    }
+    return false;
+  }
+
+  /// Engine keeping an incumbent
+  enum class Incumbent { BAB, RBS };
+
+  /// Return a sequential builder for an engine of kind \a kind
+  Search::Builder* incumbent_builder(Incumbent kind) {
+    Search::Options o;
+    o.threads = 1;
+    if (kind == Incumbent::BAB)
+      return bab<MinimizeSpace>(o);
+    o.cutoff = Search::Cutoff::constant(1000);
+    return rbs<MinimizeSpace,BAB>(o);
+  }
+
+  /// A failed clone of a new incumbent keeps the old one
+  bool constrain_heap_failures_keep_incumbent(Incumbent kind) {
+    FaultScope scope;
+    bool saw_failure = false;
+    for (unsigned long long budget = 0; budget < 64; budget++) {
+      MinimizeSpace root;
+      std::unique_ptr<Search::Builder> b(incumbent_builder(kind));
+      std::unique_ptr<Search::Engine> e((*b)(&root));
+      std::unique_ptr<MinimizeSpace>
+        first(static_cast<MinimizeSpace*>(e->next()));
+      if ((first == nullptr) || (first->x.val() != 3))
+        return false;
+      MinimizeSpace better;
+      rel(better,better.x,IRT_EQ,1);
+      if (better.status() != SS_SOLVED)
+        return false;
+      Support::FailPoint::fail_after(Phase::Heap,budget);
+      try {
+        e->constrain(better);
+        Support::FailPoint::reset();
+        std::unique_ptr<MinimizeSpace>
+          s(static_cast<MinimizeSpace*>(e->next()));
+        return saw_failure && (s != nullptr) && (s->x.val() == 0);
+      } catch (const MemoryExhausted&) {
+        Support::FailPoint::reset();
+        saw_failure = true;
+        std::unique_ptr<MinimizeSpace>
+          s(static_cast<MinimizeSpace*>(e->next()));
+        if ((s == nullptr) || (s->x.val() >= 3))
+          return false;
+      } catch (...) {
+        Support::FailPoint::reset();
+        return false;
+      }
+    }
+    return false;
+  }
+
   bool dispose_notice_initial_failure_does_not_dispose_actor(void) {
     FaultScope scope;
     NoticeDisposeActor::disposed = 0;
@@ -1300,6 +1488,56 @@ namespace Test { namespace Fault {
     }
   };
 
+  class BABConstrainHeapFailures : public Base {
+  public:
+    BABConstrainHeapFailures(void)
+      : Base("Fault::Search::BABConstrainHeapFailures") {}
+    virtual bool run(void) {
+      return constrain_heap_failures_keep_incumbent(Incumbent::BAB);
+    }
+  };
+
+  class RBSConstrainHeapFailures : public Base {
+  public:
+    RBSConstrainHeapFailures(void)
+      : Base("Fault::Search::RBSConstrainHeapFailures") {}
+    virtual bool run(void) {
+      return constrain_heap_failures_keep_incumbent(Incumbent::RBS);
+    }
+  };
+
+  class RBSBuildHeapFailures : public Base {
+  public:
+    RBSBuildHeapFailures(void)
+      : Base("Fault::Search::RBSBuildHeapFailures") {}
+    virtual bool run(void) {
+      return rbs_build_heap_failures_delete_cutoff();
+    }
+  };
+
+  class DeepSearchHeapFailures : public Base {
+  public:
+    DeepSearchHeapFailures(void)
+      : Base("Fault::Search::DeepHeapFailures") {}
+    virtual bool run(void) {
+      return deep_search_heap_failures_release_path();
+    }
+  };
+
+  class ParallelDFSLaunchFailure : public Base {
+  public:
+    ParallelDFSLaunchFailure(void)
+      : Base("Fault::Search::ParallelDFSLaunchFailure") {}
+    virtual bool run(void) {
+      return parallel_dfs_launch_failure();
+    }
+  };
+
+  BABConstrainHeapFailures bab_constrain_heap_failures;
+  ParallelDFSLaunchFailure parallel_dfs_launch_failure_test;
+  DeepSearchHeapFailures deep_search_heap_failures;
+  RBSBuildHeapFailures rbs_build_heap_failures;
+  RBSConstrainHeapFailures rbs_constrain_heap_failures;
   BranchActionHeapFailures branch_action_heap_failures;
   BranchChbHeapFailures branch_chb_heap_failures;
   CloneDisposalArray clone_disposal_array;
