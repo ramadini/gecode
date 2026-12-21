@@ -1,7 +1,7 @@
 # CMake build and package reference
 
 This reference covers CMake builds, installation, and downstream
-packages for the Dashed-enabled Gecode 6.6.2 tree. Gecode package
+packages for the Dashed-enabled Gecode 6.6.3 tree. Gecode package
 and target names remain unchanged for compatibility.
 For modelling and search, use MPG and the API reference linked
 from the [README](../README.md).

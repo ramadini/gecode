@@ -2,7 +2,7 @@
 
 ![Gecode](images/gecode-logo-100.png "Gecode")
 
-_Dashed_ is a bounded-length string variable solver integrated into Gecode 6.6.2 and
+_Dashed_ is a bounded-length string variable solver integrated into Gecode 6.6.3 and
 based on the _dashed string_ representation. We refer to [1] for more details about dashed strings.
 It was previously known as _G-Strings_. This repository contains the maintained Dashed
 implementation together with the Gecode source tree on which it is built, and the old 
