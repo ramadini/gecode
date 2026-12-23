@@ -142,3 +142,24 @@ subject to CI validation.
 
 The upgrade preserves the existing Dashed architecture
 without intentionally introducing unrelated solver changes.
+
+## CI validation and promotion decision
+
+Linux and Windows CI validation completed successfully.
+
+macOS ARM64 validation remained incomplete because GitHub
+Actions repeatedly failed to allocate hosted macos-15 runners
+due to infrastructure capacity constraints.
+
+The affected jobs did not reach the compilation or testing
+stages. No macOS compilation or test failure was observed,
+but successful macOS validation cannot be claimed.
+
+On December 23, 2026, the promotion to master was approved
+despite this infrastructure limitation, based on the successful
+local validation, Linux and Windows CI results, and comparative
+performance benchmark.
+
+The macOS CI configurations remain enabled for subsequent
+validation. No CI checks or branch protection rules were
+intentionally weakened to permit the promotion.
